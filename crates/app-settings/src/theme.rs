@@ -10,6 +10,14 @@ pub(crate) fn apply_theme_and_accent(cx: &mut App) {
         #[cfg(target_os = "macos")]
         {
             theme.colors.switch_thumb = hsla(0., 0., 1., 1.);
+            // The stock dark input is #2f2f2f: its 30% fill and 1px border vanish
+            // on the 10% white cards. Translucent white keeps the layering visible.
+            if theme.mode.is_dark() {
+                theme.colors.input = hsla(0., 0., 1., 0.18);
+                theme.colors.button = hsla(0., 0., 1., 0.08);
+                theme.colors.button_hover = hsla(0., 0., 1., 0.14);
+                theme.colors.button_active = hsla(0., 0., 1., 0.20);
+            }
         }
         #[cfg(windows)]
         {
