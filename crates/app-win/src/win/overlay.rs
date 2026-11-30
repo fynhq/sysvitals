@@ -554,8 +554,8 @@ pub(crate) unsafe fn maintain_z_above_taskbar(hwnd: HWND, taskbar: HWND) {
     );
 }
 
-// The shell lifts Shell_TrayWnd above its owned overlay when a taskbar flyout takes the foreground,
-// so the 1s geometry tick alone leaves the indicator hidden behind the taskbar for up to a second.
+// The shell lifts Shell_TrayWnd above its owned overlay when a taskbar flyout takes the foreground;
+// this dedicated thread only pumps WinEvents, so sampler and render work cannot delay the repair.
 unsafe extern "system" fn z_event_proc(
     _hook: HWINEVENTHOOK,
     event: u32,
@@ -571,14 +571,35 @@ unsafe extern "system" fn z_event_proc(
     if event == EVENT_OBJECT_REORDER && hwnd != GetDesktopWindow() {
         return;
     }
-    OVERLAYS.with(|slot| {
-        for overlay in slot.borrow().iter() {
-            maintain_z_above_taskbar(overlay.hwnd, overlay.taskbar);
-        }
-    });
+    let targets: Vec<(isize, isize)> = match Z_EVENT_TARGETS.lock() {
+        Ok(guard) => guard.clone(),
+        Err(_) => return,
+    };
+    for (overlay, taskbar) in targets {
+        maintain_z_above_taskbar(
+            HWND(overlay as *mut std::ffi::c_void),
+            HWND(taskbar as *mut std::ffi::c_void),
+        );
+    }
 }
 
-pub(crate) unsafe fn install_z_event_hooks() {
+pub(crate) fn publish_z_event_targets() {
+    let targets: Vec<(isize, isize)> = OVERLAYS.with(|slot| {
+        slot.borrow()
+            .iter()
+            .map(|o| (o.hwnd.0 as isize, o.taskbar.0 as isize))
+            .collect()
+    });
+    if let Ok(mut guard) = Z_EVENT_TARGETS.lock() {
+        *guard = targets;
+    }
+}
+
+unsafe fn z_event_thread() {
+    let mut msg = MSG::default();
+    // Create the queue before publishing the thread id so shutdown can post WM_QUIT.
+    let _ = PeekMessageW(&mut msg, None, 0, 0, PM_NOREMOVE);
+    Z_EVENT_THREAD_ID.store(GetCurrentThreadId(), Ordering::Relaxed);
     let foreground = SetWinEventHook(
         EVENT_SYSTEM_FOREGROUND,
         EVENT_SYSTEM_FOREGROUND,
@@ -597,29 +618,48 @@ pub(crate) unsafe fn install_z_event_hooks() {
         0,
         WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS,
     );
-    if foreground.is_invalid() || reorder.is_invalid() {
+    if foreground.is_invalid() {
         log_event(
             "WARN",
-            "z-order event hooks unavailable; taskbar flyouts may cover the indicator until the next tick",
+            "z-order foreground hook unavailable; taskbar flyouts may cover the indicator until the next tick",
         );
     }
-    let raw = |hook: HWINEVENTHOOK| {
-        if hook.is_invalid() {
-            0
-        } else {
-            hook.0 as isize
+    if reorder.is_invalid() {
+        log_event(
+            "WARN",
+            "z-order reorder hook unavailable; taskbar flyouts may cover the indicator until the next tick",
+        );
+    }
+    if !foreground.is_invalid() || !reorder.is_invalid() {
+        while GetMessageW(&mut msg, None, 0, 0).0 > 0 {
+            let _ = TranslateMessage(&msg);
+            DispatchMessageW(&msg);
         }
-    };
-    Z_EVENT_FOREGROUND_HOOK.store(raw(foreground), Ordering::Relaxed);
-    Z_EVENT_REORDER_HOOK.store(raw(reorder), Ordering::Relaxed);
+    }
+    let _ = UnhookWinEvent(foreground);
+    let _ = UnhookWinEvent(reorder);
+    Z_EVENT_THREAD_ID.store(0, Ordering::Relaxed);
+}
+
+pub(crate) fn install_z_event_hooks() {
+    let spawned = std::thread::Builder::new()
+        .name("sv-z-events".to_string())
+        .spawn(|| unsafe { z_event_thread() });
+    if spawned.is_err() {
+        log_event(
+            "WARN",
+            "z-order event thread unavailable; taskbar flyouts may cover the indicator until the next tick",
+        );
+    }
 }
 
 pub(crate) unsafe fn uninstall_z_event_hooks() {
-    for slot in [&Z_EVENT_FOREGROUND_HOOK, &Z_EVENT_REORDER_HOOK] {
-        let raw = slot.swap(0, Ordering::Relaxed);
-        if raw != 0 {
-            let _ = UnhookWinEvent(HWINEVENTHOOK(raw as *mut std::ffi::c_void));
-        }
+    let thread = Z_EVENT_THREAD_ID.swap(0, Ordering::Relaxed);
+    if thread != 0 {
+        let _ = PostThreadMessageW(thread, WM_QUIT, WPARAM(0), LPARAM(0));
+    }
+    if let Ok(mut targets) = Z_EVENT_TARGETS.lock() {
+        targets.clear();
     }
 }
 
@@ -927,6 +967,7 @@ pub(crate) unsafe fn reconcile_overlays() {
         let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
         relayout_overlay(hwnd);
     }
+    publish_z_event_targets();
 }
 
 pub(crate) fn reposition_all() {

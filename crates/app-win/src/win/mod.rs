@@ -20,7 +20,7 @@ pub(crate) use wndproc::*;
 
 use std::cell::RefCell;
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicIsize, AtomicU32, AtomicU64, Ordering};
-use std::sync::{OnceLock, RwLock};
+use std::sync::{Mutex, OnceLock, RwLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use sysvitals_core::format::FormattedRow;
@@ -64,9 +64,10 @@ use windows::Win32::System::LibraryLoader::{
 };
 use windows::Win32::System::Registry::{RegDeleteKeyValueW, HKEY_CURRENT_USER};
 use windows::Win32::System::Threading::{
-    CreateProcessW, GetCurrentProcessId, GetExitCodeProcess, GetProcessId, OpenProcess,
-    QueryFullProcessImageNameW, TerminateProcess, WaitForSingleObject, PROCESS_INFORMATION,
-    PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION, STARTF_FORCEOFFFEEDBACK, STARTUPINFOW,
+    CreateProcessW, GetCurrentProcessId, GetCurrentThreadId, GetExitCodeProcess, GetProcessId,
+    OpenProcess, QueryFullProcessImageNameW, TerminateProcess, WaitForSingleObject,
+    PROCESS_INFORMATION, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
+    STARTF_FORCEOFFFEEDBACK, STARTUPINFOW,
 };
 use windows::Win32::UI::Accessibility::{
     SetWinEventHook, UnhookWinEvent, HCF_HIGHCONTRASTON, HIGHCONTRASTW, HWINEVENTHOOK,
@@ -85,18 +86,19 @@ use windows::Win32::UI::WindowsAndMessaging::{
     DispatchMessageW, EnumWindows, FindWindowExW, FindWindowW, GetClassNameW, GetCursorPos,
     GetDesktopWindow, GetForegroundWindow, GetMessageW, GetShellWindow, GetSystemMetrics,
     GetWindow, GetWindowRect, GetWindowThreadProcessId, IsIconic, IsWindow, IsWindowVisible,
-    KillTimer, LoadCursorW, MoveWindow, PostMessageW, PostQuitMessage, RegisterClassExW,
-    RegisterWindowMessageW, SetCursor, SetForegroundWindow, SetTimer, SetWindowPos, ShowWindow,
-    SystemParametersInfoW, TrackPopupMenu, TranslateMessage, UpdateLayeredWindow, WindowFromPoint,
-    CS_HREDRAW, CS_VREDRAW, EVENT_OBJECT_REORDER, EVENT_SYSTEM_FOREGROUND, GW_HWNDNEXT,
-    GW_HWNDPREV, HTCLIENT, HWND_TOP, IDC_ARROW, IDC_WAIT, MF_SEPARATOR, MF_STRING, MSG,
-    NONCLIENTMETRICSW, SM_CXSCREEN, SM_CXVIRTUALSCREEN, SM_CYSCREEN, SM_CYVIRTUALSCREEN,
-    SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, SPI_GETHIGHCONTRAST, SPI_GETNONCLIENTMETRICS,
-    SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOSIZE, SW_HIDE, SW_SHOWNOACTIVATE,
-    SW_SHOWNORMAL, TPM_LEFTALIGN, TPM_RETURNCMD, TPM_RIGHTBUTTON, ULW_ALPHA, WINEVENT_OUTOFCONTEXT,
-    WINEVENT_SKIPOWNPROCESS, WM_DESTROY, WM_DISPLAYCHANGE, WM_DPICHANGED, WM_ENDSESSION,
-    WM_LBUTTONUP, WM_NULL, WM_QUERYENDSESSION, WM_RBUTTONUP, WM_SETCURSOR, WM_SETTINGCHANGE,
-    WM_TIMER, WNDCLASSEXW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_POPUP,
+    KillTimer, LoadCursorW, MoveWindow, PeekMessageW, PostMessageW, PostQuitMessage,
+    PostThreadMessageW, RegisterClassExW, RegisterWindowMessageW, SetCursor, SetForegroundWindow,
+    SetTimer, SetWindowPos, ShowWindow, SystemParametersInfoW, TrackPopupMenu, TranslateMessage,
+    UpdateLayeredWindow, WindowFromPoint, CS_HREDRAW, CS_VREDRAW, EVENT_OBJECT_REORDER,
+    EVENT_SYSTEM_FOREGROUND, GW_HWNDNEXT, GW_HWNDPREV, HTCLIENT, HWND_TOP, IDC_ARROW, IDC_WAIT,
+    MF_SEPARATOR, MF_STRING, MSG, NONCLIENTMETRICSW, PM_NOREMOVE, SM_CXSCREEN, SM_CXVIRTUALSCREEN,
+    SM_CYSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, SPI_GETHIGHCONTRAST,
+    SPI_GETNONCLIENTMETRICS, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOSIZE, SW_HIDE,
+    SW_SHOWNOACTIVATE, SW_SHOWNORMAL, TPM_LEFTALIGN, TPM_RETURNCMD, TPM_RIGHTBUTTON, ULW_ALPHA,
+    WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS, WM_DESTROY, WM_DISPLAYCHANGE, WM_DPICHANGED,
+    WM_ENDSESSION, WM_LBUTTONUP, WM_NULL, WM_QUERYENDSESSION, WM_QUIT, WM_RBUTTONUP, WM_SETCURSOR,
+    WM_SETTINGCHANGE, WM_TIMER, WNDCLASSEXW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
+    WS_POPUP,
 };
 
 const TIMER_SAMPLE: usize = 0x515;
@@ -144,8 +146,8 @@ static CHILD_JOB: AtomicIsize = AtomicIsize::new(0);
 static QUITTING: AtomicBool = AtomicBool::new(false);
 // One hidden sentinel owns every timer and the TaskbarCreated broadcast, so timers survive Explorer restarts.
 static SENTINEL_HWND: AtomicIsize = AtomicIsize::new(0);
-static Z_EVENT_FOREGROUND_HOOK: AtomicIsize = AtomicIsize::new(0);
-static Z_EVENT_REORDER_HOOK: AtomicIsize = AtomicIsize::new(0);
+static Z_EVENT_THREAD_ID: AtomicU32 = AtomicU32::new(0);
+static Z_EVENT_TARGETS: Mutex<Vec<(isize, isize)>> = Mutex::new(Vec::new());
 static TASKBAR_CREATED: OnceLock<u32> = OnceLock::new();
 static SAMPLE_TIMER_OK: AtomicBool = AtomicBool::new(false);
 fn sentinel_hwnd() -> HWND {
