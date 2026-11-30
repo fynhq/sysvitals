@@ -2,7 +2,7 @@
 
 use super::*;
 
-use gpui_kit::base::plot::label::{PlotLabel, Text as PlotText};
+use gpui_kit::base::plot::label::{measure_text_width, PlotLabel, Text as PlotText};
 use gpui_kit::base::{Sequence, Transition};
 use sysvitals_core::format::format_percent;
 
@@ -254,25 +254,34 @@ impl Render for HistoryView {
                 let plot_left = X_AXIS_GUTTER;
                 let plot_h = (f32::from(bounds.size.height) - X_AXIS_STRIP_H).max(0.0);
                 let plot_w = (f32::from(bounds.size.width) - plot_left).max(0.0);
-                let mut texts = Vec::with_capacity(axis_labels.len() + y_labels.len());
-                for (i, (frac, text)) in axis_labels.iter().enumerate() {
-                    let first = i == 0;
-                    let last = i + 1 == axis_labels.len();
-                    let align = if first {
-                        TextAlign::Left
-                    } else if last {
-                        TextAlign::Right
-                    } else {
-                        TextAlign::Center
-                    };
+                let anchors: Vec<f32> = axis_labels
+                    .iter()
+                    .map(|(frac, _)| plot_left + plot_w * *frac)
+                    .collect();
+                let widths: Vec<f32> = axis_labels
+                    .iter()
+                    .map(|(_, text)| {
+                        measure_text_width(
+                            &SharedString::from(text.clone()),
+                            px(AXIS_LABEL_SIZE),
+                            window,
+                        )
+                    })
+                    .collect();
+                let fits = fit_axis_labels(&anchors, &widths, AXIS_LABEL_GAP);
+                let mut texts = Vec::with_capacity(fits.len() + y_labels.len());
+                for (index, ((_, text), anchor)) in axis_labels.iter().zip(&anchors).enumerate() {
+                    if !fits[index] {
+                        continue;
+                    }
                     texts.push(
                         PlotText::new(
                             text.clone(),
-                            point(px(plot_left + plot_w * *frac), px(plot_h + 3.0)),
+                            point(px(*anchor), px(plot_h + 3.0)),
                             label_color,
                         )
                         .font_size(px(AXIS_LABEL_SIZE))
-                        .align(align),
+                        .align(axis_label_align(index, axis_labels.len())),
                     );
                 }
                 let last_tick = (y_labels.len() - 1).max(1) as f32;
