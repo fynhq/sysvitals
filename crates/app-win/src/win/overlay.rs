@@ -538,10 +538,11 @@ pub(crate) unsafe fn maintain_z_above_taskbar(hwnd: HWND, taskbar: HWND) {
     if MENU_TRACKING.load(Ordering::Relaxed) {
         return;
     }
-    if GetWindow(hwnd, GW_HWNDNEXT).ok() == Some(taskbar) {
+    let next = GetWindow(hwnd, GW_HWNDNEXT).ok();
+    let insert_after = GetWindow(taskbar, GW_HWNDPREV).unwrap_or(HWND_TOP);
+    if next == Some(taskbar) || next == Some(insert_after) {
         return;
     }
-    let insert_after = GetWindow(taskbar, GW_HWNDPREV).unwrap_or(HWND_TOP);
     let _ = SetWindowPos(
         hwnd,
         Some(insert_after),
@@ -551,6 +552,75 @@ pub(crate) unsafe fn maintain_z_above_taskbar(hwnd: HWND, taskbar: HWND) {
         0,
         SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER,
     );
+}
+
+// The shell lifts Shell_TrayWnd above its owned overlay when a taskbar flyout takes the foreground,
+// so the 1s geometry tick alone leaves the indicator hidden behind the taskbar for up to a second.
+unsafe extern "system" fn z_event_proc(
+    _hook: HWINEVENTHOOK,
+    event: u32,
+    hwnd: HWND,
+    _id_object: i32,
+    _id_child: i32,
+    _event_thread: u32,
+    _event_time: u32,
+) {
+    if QUITTING.load(Ordering::Relaxed) {
+        return;
+    }
+    if event == EVENT_OBJECT_REORDER && hwnd != GetDesktopWindow() {
+        return;
+    }
+    OVERLAYS.with(|slot| {
+        for overlay in slot.borrow().iter() {
+            maintain_z_above_taskbar(overlay.hwnd, overlay.taskbar);
+        }
+    });
+}
+
+pub(crate) unsafe fn install_z_event_hooks() {
+    let foreground = SetWinEventHook(
+        EVENT_SYSTEM_FOREGROUND,
+        EVENT_SYSTEM_FOREGROUND,
+        None,
+        Some(z_event_proc),
+        0,
+        0,
+        WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS,
+    );
+    let reorder = SetWinEventHook(
+        EVENT_OBJECT_REORDER,
+        EVENT_OBJECT_REORDER,
+        None,
+        Some(z_event_proc),
+        0,
+        0,
+        WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS,
+    );
+    if foreground.is_invalid() || reorder.is_invalid() {
+        log_event(
+            "WARN",
+            "z-order event hooks unavailable; taskbar flyouts may cover the indicator until the next tick",
+        );
+    }
+    let raw = |hook: HWINEVENTHOOK| {
+        if hook.is_invalid() {
+            0
+        } else {
+            hook.0 as isize
+        }
+    };
+    Z_EVENT_FOREGROUND_HOOK.store(raw(foreground), Ordering::Relaxed);
+    Z_EVENT_REORDER_HOOK.store(raw(reorder), Ordering::Relaxed);
+}
+
+pub(crate) unsafe fn uninstall_z_event_hooks() {
+    for slot in [&Z_EVENT_FOREGROUND_HOOK, &Z_EVENT_REORDER_HOOK] {
+        let raw = slot.swap(0, Ordering::Relaxed);
+        if raw != 0 {
+            let _ = UnhookWinEvent(HWINEVENTHOOK(raw as *mut std::ffi::c_void));
+        }
+    }
 }
 
 unsafe fn hide_overlay_for_missing_taskbar(hwnd: HWND) {

@@ -139,6 +139,7 @@ pub(crate) unsafe fn shutdown_and_quit() {
     let _ = KillTimer(Some(sentinel), TIMER_CONFIG);
     let _ = KillTimer(Some(sentinel), TIMER_CURSOR);
     let _ = KillTimer(Some(sentinel), TIMER_WATCH);
+    uninstall_z_event_hooks();
     PostQuitMessage(0);
 }
 

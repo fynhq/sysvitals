@@ -263,6 +263,7 @@ pub(crate) fn run() {
         }
 
         prewarm_history();
+        install_z_event_hooks();
         reconcile_overlays();
         if LAST_SNAPSHOT.with(|s| s.borrow().is_none()) {
             sample_tick();
