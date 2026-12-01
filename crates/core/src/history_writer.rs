@@ -2,7 +2,7 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::mpsc::{self, Receiver, SyncSender};
 use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -16,7 +16,19 @@ const OPEN_RETRY_COOLDOWN: Duration = Duration::from_secs(60);
 
 const SPAWN_RETRY_COOLDOWN: Duration = Duration::from_secs(300);
 
+// 300 samples cover ten minutes at the default two-second interval while keeping a stalled
+// writer from growing memory without bound.
+const QUEUE_CAPACITY: usize = 300;
+
+const DROP_LOG_INTERVAL: Duration = Duration::from_secs(60);
+
 pub type LogFn = Arc<dyn Fn(&str, &str) + Send + Sync + 'static>;
+
+enum RecordOutcome {
+    Queued,
+    Full,
+    Closed,
+}
 
 #[derive(Debug, Clone, Copy)]
 struct HistorySample {
@@ -27,7 +39,7 @@ struct HistorySample {
 }
 
 pub struct HistoryWriter {
-    tx: Sender<HistorySample>,
+    tx: SyncSender<HistorySample>,
 }
 
 impl HistoryWriter {
@@ -38,22 +50,42 @@ impl HistoryWriter {
     }
 
     pub fn spawn_at(log: LogFn, path: PathBuf) -> std::io::Result<Self> {
-        let (tx, rx) = mpsc::channel();
+        Self::spawn_at_with_capacity(log, path, QUEUE_CAPACITY)
+    }
+
+    fn spawn_at_with_capacity(log: LogFn, path: PathBuf, capacity: usize) -> std::io::Result<Self> {
+        let (tx, rx) = mpsc::sync_channel(capacity);
         thread::Builder::new()
             .name("sysvitals-history".to_string())
             .spawn(move || run(rx, log, path))?;
         Ok(Self { tx })
     }
 
-    pub fn record(&self, ts: i64, cpu: f64, mem: f64, retention_days: u32) -> bool {
-        self.tx
-            .send(HistorySample {
+    fn try_record(&self, ts: i64, cpu: f64, mem: f64, retention_days: u32) -> RecordOutcome {
+        try_send_sample(
+            &self.tx,
+            HistorySample {
                 ts,
                 cpu,
                 mem,
                 retention_days,
-            })
-            .is_ok()
+            },
+        )
+    }
+
+    pub fn record(&self, ts: i64, cpu: f64, mem: f64, retention_days: u32) -> bool {
+        !matches!(
+            self.try_record(ts, cpu, mem, retention_days),
+            RecordOutcome::Closed
+        )
+    }
+}
+
+fn try_send_sample(tx: &SyncSender<HistorySample>, sample: HistorySample) -> RecordOutcome {
+    match tx.try_send(sample) {
+        Ok(()) => RecordOutcome::Queued,
+        Err(mpsc::TrySendError::Full(_)) => RecordOutcome::Full,
+        Err(mpsc::TrySendError::Disconnected(_)) => RecordOutcome::Closed,
     }
 }
 
@@ -61,6 +93,8 @@ pub struct HistoryWriterSlot {
     writer: Option<HistoryWriter>,
     failed_at: Option<Instant>,
     log: Option<LogFn>,
+    dropped_since_log: u64,
+    drop_logged_at: Option<Instant>,
 }
 
 impl Default for HistoryWriterSlot {
@@ -75,6 +109,8 @@ impl HistoryWriterSlot {
             writer: None,
             failed_at: None,
             log: None,
+            dropped_since_log: 0,
+            drop_logged_at: None,
         }
     }
 
@@ -98,6 +134,8 @@ impl HistoryWriterSlot {
                 Ok(started) => {
                     self.writer = Some(started);
                     self.failed_at = None;
+                    self.dropped_since_log = 0;
+                    self.drop_logged_at = None;
                     log("INFO", "history writer started");
                 }
                 Err(e) => {
@@ -116,21 +154,45 @@ impl HistoryWriterSlot {
         let Some(writer) = self.writer.as_ref() else {
             return false;
         };
-        let send_ok = writer.record(ts, cpu, mem, retention_days);
-        if !send_ok {
-            self.writer = None;
-            self.failed_at = Some(Instant::now());
-            if let Some(log) = self.log.as_ref() {
-                log(
-                    "WARN",
-                    &format!(
-                        "history writer stopped; retrying in {}s",
-                        SPAWN_RETRY_COOLDOWN.as_secs()
-                    ),
-                );
+        match writer.try_record(ts, cpu, mem, retention_days) {
+            RecordOutcome::Queued => true,
+            RecordOutcome::Full => {
+                self.dropped_since_log = self.dropped_since_log.saturating_add(1);
+                let now = Instant::now();
+                let should_log = self
+                    .drop_logged_at
+                    .is_none_or(|at| now.duration_since(at) >= DROP_LOG_INTERVAL);
+                if should_log {
+                    self.drop_logged_at = Some(now);
+                    if let Some(log) = self.log.as_ref() {
+                        log(
+                            "WARN",
+                            &format!(
+                                "history writer queue is full; dropped {} sample(s) since the last report",
+                                self.dropped_since_log
+                            ),
+                        );
+                    }
+                    self.dropped_since_log = 0;
+                }
+                true
+            }
+            RecordOutcome::Closed => {
+                self.writer = None;
+                self.failed_at = Some(Instant::now());
+                self.drop_logged_at = None;
+                if let Some(log) = self.log.as_ref() {
+                    log(
+                        "WARN",
+                        &format!(
+                            "history writer stopped; retrying in {}s",
+                            SPAWN_RETRY_COOLDOWN.as_secs()
+                        ),
+                    );
+                }
+                false
             }
         }
-        send_ok
     }
 }
 
@@ -413,6 +475,57 @@ mod tests {
     }
 
     #[test]
+    fn queue_pressure_is_distinct_from_a_stopped_writer() {
+        let (tx, rx) = mpsc::sync_channel(1);
+        let sample = HistorySample {
+            ts: 1,
+            cpu: 1.0,
+            mem: 2.0,
+            retention_days: 30,
+        };
+        assert!(matches!(
+            try_send_sample(&tx, sample),
+            RecordOutcome::Queued
+        ));
+        assert!(matches!(try_send_sample(&tx, sample), RecordOutcome::Full));
+        drop(rx);
+        assert!(matches!(
+            try_send_sample(&tx, sample),
+            RecordOutcome::Closed
+        ));
+    }
+
+    #[test]
+    fn a_full_queue_keeps_the_writer_alive_and_reports_once() {
+        let (tx, _rx) = mpsc::sync_channel(1);
+        tx.try_send(HistorySample {
+            ts: 1,
+            cpu: 1.0,
+            mem: 2.0,
+            retention_days: 30,
+        })
+        .unwrap();
+        let (log, logs) = capture_log();
+        let mut slot = HistoryWriterSlot {
+            writer: Some(HistoryWriter { tx }),
+            failed_at: None,
+            log: Some(log),
+            dropped_since_log: 0,
+            drop_logged_at: None,
+        };
+
+        assert!(slot.record(2, 3.0, 4.0, 30));
+        assert!(
+            slot.writer.is_some(),
+            "a full queue must not drop the connection"
+        );
+        assert!(slot.record(3, 5.0, 6.0, 30));
+        let messages = logs.lock().unwrap();
+        assert_eq!(messages.len(), 1, "drop reports are rate-limited");
+        assert!(messages[0].contains("queue is full"));
+    }
+
+    #[test]
     fn a_blocked_sidecar_rolls_the_main_file_back() {
         let dir = temp_history_path("helper-rollback");
         fs::create_dir_all(&dir).unwrap();
@@ -470,7 +583,8 @@ mod tests {
         fs::create_dir_all(&dir).unwrap();
         let path = dir.join("history.db");
         let (log_for_test, logs) = capture_log();
-        let writer = HistoryWriter::spawn_at(log_for_test, path.clone()).unwrap();
+        let writer =
+            HistoryWriter::spawn_at_with_capacity(log_for_test, path.clone(), 1_000).unwrap();
         let base = 1_700_000_000i64;
         let jumped = base + 400 * 86_400;
         for tick in 1..=900u32 {

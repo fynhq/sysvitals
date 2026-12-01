@@ -234,9 +234,17 @@ impl Store {
     }
 
     pub fn prune(&self, now: i64, retention_days: u32) -> anyhow::Result<PruneReport> {
-        let newest: Option<i64> =
+        let newest_rollup: Option<i64> =
             self.conn
                 .query_row("SELECT MAX(ts) FROM samples_1m", [], |row| row.get(0))?;
+        let newest_raw: Option<i64> =
+            self.conn
+                .query_row("SELECT MAX(ts) FROM samples", [], |row| row.get(0))?;
+        let newest = if self.rollup_ready {
+            newest_rollup
+        } else {
+            newest_raw.max(newest_rollup)
+        };
         if let Some(newest) = newest {
             if now > newest + RAW_RETENTION_SECS {
                 return Ok(PruneReport {
@@ -518,6 +526,21 @@ mod tests {
     }
 
     #[test]
+    fn a_raw_only_store_also_skips_a_forward_clock_jump() {
+        let mut s = Store::in_memory().unwrap();
+        s.rollup_ready = false;
+        let now = 1_700_000_000i64;
+        s.insert(now - 120, 10.0, 20.0).unwrap();
+        s.insert(now - 2 * 86_400, 30.0, 40.0).unwrap();
+        let jumped = now + 400 * 86_400;
+        let report = s.prune(jumped, 30).unwrap();
+        assert_eq!(report.clock_skew, Some((jumped, now - 120)));
+        assert_eq!(report.removed, 0);
+        assert_eq!(s.row_count(), 2, "no raw row may be deleted");
+        assert_eq!(s.rollup_row_count(), 0);
+    }
+
+    #[test]
     fn an_empty_store_prunes_without_a_skew_report() {
         let s = Store::in_memory().unwrap();
         let report = s.prune(1_700_000_000, 30).unwrap();
@@ -537,15 +560,16 @@ mod tests {
         let now = 4_000_000_020i64;
         s.insert(now - 2 * 86_400, 1.0, 2.0).unwrap();
         s.insert(now - 60 * 86_400, 3.0, 4.0).unwrap();
+        s.insert(now - 60, 5.0, 6.0).unwrap();
         assert_eq!(s.rollup_row_count(), 0);
         assert_eq!(
             s.prune(now, 30).unwrap().removed,
             1,
             "only the 60-day raw row"
         );
-        assert_eq!(s.row_count(), 1, "raw keeps the full 30-day window");
+        assert_eq!(s.row_count(), 2, "raw keeps the full 30-day window");
         let b = s.buckets_offset(now - 3 * 86_400, now, 3600, 0).unwrap();
-        assert_eq!(b.len(), 1, "wide buckets fall back to raw");
+        assert_eq!(b.len(), 2, "wide buckets fall back to raw");
         assert!((b[0].cpu - 1.0).abs() < 1e-9);
     }
 

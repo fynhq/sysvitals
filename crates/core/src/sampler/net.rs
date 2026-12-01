@@ -168,7 +168,11 @@ impl NetSampler {
         }
     }
 
-    pub fn poll(&mut self, networks: &mut Networks, elapsed: Option<Duration>) -> (f64, f64) {
+    pub fn poll(
+        &mut self,
+        networks: Option<&mut Networks>,
+        elapsed: Option<Duration>,
+    ) -> (f64, f64) {
         let elapsed_secs = match elapsed {
             Some(d) => d.as_secs_f64(),
             None => 0.0,
@@ -179,6 +183,9 @@ impl NetSampler {
             if let Some(frame) = crate::sampler::net_win::native_counters() {
                 return compute_rates(&mut self.baseline, frame, elapsed_secs);
             }
+            let Some(networks) = networks else {
+                return (f64::NAN, f64::NAN);
+            };
             networks.refresh(false);
             self.hardware.refresh();
             let frame = collect_frame(networks, self.hardware.names());
@@ -187,6 +194,9 @@ impl NetSampler {
 
         #[cfg(not(windows))]
         {
+            let Some(networks) = networks else {
+                return (f64::NAN, f64::NAN);
+            };
             networks.refresh(false);
             let frame = collect_frame(networks, None);
             compute_rates(&mut self.baseline, frame, elapsed_secs)

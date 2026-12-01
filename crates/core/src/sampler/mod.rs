@@ -35,43 +35,35 @@ impl Default for Sampler {
 }
 
 impl Sampler {
-    // A resident indicator degrades to placeholder readings instead of aborting on a sysinfo failure.
+    // A resident indicator degrades only the affected metrics instead of aborting on a sysinfo failure.
     pub fn new() -> Self {
-        match Self::try_new() {
-            Ok(sampler) => sampler,
-            Err(error) => {
-                log_degraded(&error);
-                Self {
-                    system: None,
-                    networks: None,
-                    net: NetSampler::new(),
-                    cpu: CpuSampler::default(),
-                    #[cfg(windows)]
-                    cpu_counter: None,
-                    last_tick: None,
-                }
-            }
-        }
-    }
-
-    fn try_new() -> Result<Self, String> {
-        let system = System::new_with_specifics(
+        let system = match System::new_with_specifics(
             RefreshKind::nothing()
                 .with_cpu(CpuRefreshKind::everything())
                 .with_memory(MemoryRefreshKind::nothing().with_ram()),
-        )
-        .map_err(|error| format!("system information unavailable: {error}"))?;
-        let networks =
-            Networks::new().map_err(|error| format!("network enumeration unavailable: {error}"))?;
-        Ok(Sampler {
-            system: Some(system),
-            networks: Some(networks),
+        ) {
+            Ok(system) => Some(system),
+            Err(error) => {
+                log_component_failure("system information", &error.to_string());
+                None
+            }
+        };
+        let networks = match Networks::new() {
+            Ok(networks) => Some(networks),
+            Err(error) => {
+                log_component_failure("network enumeration", &error.to_string());
+                None
+            }
+        };
+        Self {
+            system,
+            networks,
             net: NetSampler::new(),
             cpu: CpuSampler::default(),
             #[cfg(windows)]
             cpu_counter: cpu_win::CpuCounter::new(),
             last_tick: None,
-        })
+        }
     }
 
     // First sample seeds baselines and reports NaN for CPU/network; memory is valid immediately.
@@ -103,10 +95,7 @@ impl Sampler {
         let cpu_raw = sysinfo_cpu;
 
         let cpu_pct = self.cpu.update(cpu_raw, elapsed);
-        let (up_bps, down_bps) = match self.networks.as_mut() {
-            Some(networks) => self.net.poll(networks, elapsed),
-            None => (f64::NAN, f64::NAN),
-        };
+        let (up_bps, down_bps) = self.net.poll(self.networks.as_mut(), elapsed);
 
         Snapshot {
             ts: now_unix,
@@ -118,7 +107,7 @@ impl Sampler {
     }
 }
 
-fn log_degraded(error: &str) {
+fn log_component_failure(component: &str, error: &str) {
     let Ok(dir) = crate::config::data_dir() else {
         return;
     };
@@ -128,7 +117,7 @@ fn log_degraded(error: &str) {
         &now.format("%Y-%m-%d").to_string(),
         &now.format("%H:%M:%S%.3f").to_string(),
         "WARN",
-        &format!("sampler degraded to placeholder readings: {error}"),
+        &format!("sampler {component} unavailable ({error}); affected metrics show placeholders"),
     );
 }
 
@@ -160,6 +149,34 @@ mod tests {
         );
         assert_eq!(row.lines[0].left, "CPU: --%");
         assert_eq!(row.lines[1].left, "MEM: --%");
+    }
+
+    #[test]
+    fn a_missing_network_source_keeps_memory_available() {
+        let system = System::new_with_specifics(
+            RefreshKind::nothing()
+                .with_cpu(CpuRefreshKind::everything())
+                .with_memory(MemoryRefreshKind::nothing().with_ram()),
+        )
+        .expect("system information is available on the test host");
+        let mut sampler = Sampler {
+            system: Some(system),
+            networks: None,
+            net: NetSampler::new(),
+            cpu: CpuSampler::default(),
+            #[cfg(windows)]
+            cpu_counter: None,
+            last_tick: None,
+        };
+        sampler.sample(0);
+        let snapshot = sampler.sample(1);
+        assert!(
+            (0.0..=100.0).contains(&snapshot.mem_pct),
+            "memory must survive network enumeration failure: {}",
+            snapshot.mem_pct
+        );
+        assert!(snapshot.up_bps.is_nan(), "up: {}", snapshot.up_bps);
+        assert!(snapshot.down_bps.is_nan(), "down: {}", snapshot.down_bps);
     }
 
     #[test]
