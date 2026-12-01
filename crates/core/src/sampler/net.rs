@@ -151,6 +151,8 @@ pub struct NetSampler {
     baseline: HashMap<String, (u64, u64)>,
     #[cfg(windows)]
     hardware: crate::sampler::net_win::HardwareInterfaces,
+    #[cfg(windows)]
+    fallback_unavailable: bool,
 }
 
 impl Default for NetSampler {
@@ -165,12 +167,14 @@ impl NetSampler {
             baseline: HashMap::new(),
             #[cfg(windows)]
             hardware: crate::sampler::net_win::HardwareInterfaces::new(),
+            #[cfg(windows)]
+            fallback_unavailable: false,
         }
     }
 
     pub fn poll(
         &mut self,
-        networks: Option<&mut Networks>,
+        networks: &mut Option<Networks>,
         elapsed: Option<Duration>,
     ) -> (f64, f64) {
         let elapsed_secs = match elapsed {
@@ -183,7 +187,19 @@ impl NetSampler {
             if let Some(frame) = crate::sampler::net_win::native_counters() {
                 return compute_rates(&mut self.baseline, frame, elapsed_secs);
             }
-            let Some(networks) = networks else {
+            if networks.is_none() && !self.fallback_unavailable {
+                match Networks::new() {
+                    Ok(created) => *networks = Some(created),
+                    Err(error) => {
+                        self.fallback_unavailable = true;
+                        super::log_component_failure(
+                            "network fallback enumeration",
+                            &error.to_string(),
+                        );
+                    }
+                }
+            }
+            let Some(networks) = networks.as_mut() else {
                 return (f64::NAN, f64::NAN);
             };
             networks.refresh(false);
@@ -194,7 +210,7 @@ impl NetSampler {
 
         #[cfg(not(windows))]
         {
-            let Some(networks) = networks else {
+            let Some(networks) = networks.as_mut() else {
                 return (f64::NAN, f64::NAN);
             };
             networks.refresh(false);

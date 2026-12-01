@@ -16,7 +16,11 @@ const SCHEMA_VERSION: i32 = 2;
 // Retention deletes free pages without shrinking the file; VACUUM once the freelist grows past 2 MiB.
 const VACUUM_AFTER_FREE_PAGES: i64 = 512;
 
-const PAGE_CACHE_KIB: i64 = 512;
+// The writer connection lives for the whole indicator session; one-row inserts and minute upserts
+// touch few pages, so 256 KiB is ample. Panel readers query wide ranges briefly and keep 512 KiB.
+const WRITER_PAGE_CACHE_KIB: i64 = 256;
+
+const READER_PAGE_CACHE_KIB: i64 = 512;
 
 // Integer floor division so SQL bucketing matches floor_to_grid's div_euclid for negative timestamps.
 const BUCKET_START_SQL: &str = "((ts + ?4) / ?3 - (((ts + ?4) % ?3) < 0)) * ?3 - ?4";
@@ -95,7 +99,7 @@ impl Store {
         conn.busy_timeout(Duration::from_millis(250))?;
         conn.pragma_update(None, "journal_mode", "WAL")?;
         conn.pragma_update(None, "synchronous", "NORMAL")?;
-        conn.pragma_update(None, "cache_size", -PAGE_CACHE_KIB)?;
+        conn.pragma_update(None, "cache_size", -WRITER_PAGE_CACHE_KIB)?;
         let rollup_ready = Self::init_schema(&mut conn)?;
         let _ = conn.execute_batch("PRAGMA shrink_memory");
         Ok(Self {
@@ -117,7 +121,7 @@ impl Store {
         }
         let conn = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
         conn.busy_timeout(Duration::from_millis(250))?;
-        conn.pragma_update(None, "cache_size", -PAGE_CACHE_KIB)?;
+        conn.pragma_update(None, "cache_size", -READER_PAGE_CACHE_KIB)?;
         let version: i32 = conn.pragma_query_value(None, "user_version", |row| row.get(0))?;
         if version > SCHEMA_VERSION {
             anyhow::bail!(
@@ -962,7 +966,10 @@ mod tests {
             .conn
             .pragma_query_value(None, "cache_size", |row| row.get(0))
             .unwrap();
-        assert_eq!(cache, -PAGE_CACHE_KIB, "writer page cache is bounded");
+        assert_eq!(
+            cache, -WRITER_PAGE_CACHE_KIB,
+            "writer page cache is bounded"
+        );
         drop(store);
 
         let reader = Store::open_read_only(&path).unwrap();
@@ -970,7 +977,10 @@ mod tests {
             .conn
             .pragma_query_value(None, "cache_size", |row| row.get(0))
             .unwrap();
-        assert_eq!(cache, -PAGE_CACHE_KIB, "reader page cache is bounded");
+        assert_eq!(
+            cache, -READER_PAGE_CACHE_KIB,
+            "reader page cache is bounded"
+        );
         drop(reader);
 
         std::fs::remove_dir_all(&dir).unwrap();

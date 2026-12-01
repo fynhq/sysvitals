@@ -37,9 +37,10 @@ impl Default for Sampler {
 impl Sampler {
     // A resident indicator degrades only the affected metrics instead of aborting on a sysinfo failure.
     pub fn new() -> Self {
+        // Only usage is read from sysinfo (the Windows PDH counter is primary); frequency has no consumer.
         let system = match System::new_with_specifics(
             RefreshKind::nothing()
-                .with_cpu(CpuRefreshKind::everything())
+                .with_cpu(CpuRefreshKind::nothing().with_usage())
                 .with_memory(MemoryRefreshKind::nothing().with_ram()),
         ) {
             Ok(system) => Some(system),
@@ -48,6 +49,11 @@ impl Sampler {
                 None
             }
         };
+        // Windows samples the NDIS table directly; sysinfo networks are only a fallback and are
+        // created lazily on the first failed native read. macOS has no native path and needs it now.
+        #[cfg(windows)]
+        let networks = None;
+        #[cfg(not(windows))]
         let networks = match Networks::new() {
             Ok(networks) => Some(networks),
             Err(error) => {
@@ -95,7 +101,7 @@ impl Sampler {
         let cpu_raw = sysinfo_cpu;
 
         let cpu_pct = self.cpu.update(cpu_raw, elapsed);
-        let (up_bps, down_bps) = self.net.poll(self.networks.as_mut(), elapsed);
+        let (up_bps, down_bps) = self.net.poll(&mut self.networks, elapsed);
 
         Snapshot {
             ts: now_unix,
