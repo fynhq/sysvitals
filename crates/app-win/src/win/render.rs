@@ -198,8 +198,13 @@ unsafe fn reserved_max_width(hdc: windows::Win32::Graphics::Gdi::HDC, texts: &[S
         .unwrap_or(0)
 }
 
-pub(crate) unsafe fn resize_overlay(hwnd: HWND, row: &FormattedRow, vertical: bool) {
-    let cfg = config();
+pub(crate) unsafe fn resize_overlay(
+    hwnd: HWND,
+    row: &FormattedRow,
+    vertical: bool,
+    cfg: &Config,
+    reserves: &FrameReserves,
+) {
     let dpi = dpi_for(hwnd);
     let spacing_px = cfg.display.item_spacing as i32;
     let line_pad = scale_px(FRAME_LINE_PAD_PX, dpi);
@@ -213,8 +218,7 @@ pub(crate) unsafe fn resize_overlay(hwnd: HWND, row: &FormattedRow, vertical: bo
     }
     let font = make_font_for(hwnd, vertical);
     let old = SelectObject(hdc, font.into());
-    let reserves = frame_reserves(row, &cfg, vertical);
-    let m = measure_frame(hdc, row, spacing_px, vertical, line_pad, Some(&reserves));
+    let m = measure_frame(hdc, row, spacing_px, vertical, line_pad, Some(reserves));
     SelectObject(hdc, old);
     let _ = DeleteObject(font.into());
     let _ = ReleaseDC(Some(hwnd), hdc);
@@ -241,7 +245,6 @@ pub(crate) unsafe fn resize_overlay(hwnd: HWND, row: &FormattedRow, vertical: bo
 }
 
 pub(crate) unsafe fn sample_tick() {
-    let cfg = config();
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_secs() as i64)
@@ -252,20 +255,35 @@ pub(crate) unsafe fn sample_tick() {
         sampler.sample(now)
     });
     LAST_SNAPSHOT.with(|s| *s.borrow_mut() = Some(snapshot));
+    let cfg = config_arc();
     HISTORY_WRITER.with(|slot| {
         sysvitals_support::record_history_sample(&mut slot.borrow_mut(), &cfg, now, &snapshot);
     });
-    relayout_all();
+    unsafe { relayout_all_with(&cfg) };
 }
 
 pub(crate) fn relayout_all() {
+    let cfg = config_arc();
+    unsafe { relayout_all_with(&cfg) };
+}
+
+unsafe fn relayout_all_with(cfg: &Config) {
     let hwnds: Vec<HWND> = OVERLAYS.with(|slot| slot.borrow().iter().map(|o| o.hwnd).collect());
     for hwnd in hwnds {
-        unsafe { relayout_overlay(hwnd) };
+        relayout_overlay_with(hwnd, cfg);
     }
 }
 
 pub(crate) unsafe fn relayout_overlay(hwnd: HWND) {
+    if LAST_SNAPSHOT.with(|s| s.borrow().is_none()) {
+        sample_tick();
+        return;
+    }
+    let cfg = config_arc();
+    relayout_overlay_with(hwnd, &cfg);
+}
+
+pub(crate) unsafe fn relayout_overlay_with(hwnd: HWND, cfg: &Config) {
     let Some(ov) = overlay_by_hwnd(hwnd) else {
         return;
     };
@@ -274,22 +292,22 @@ pub(crate) unsafe fn relayout_overlay(hwnd: HWND) {
         return;
     }
     let Some(snapshot) = LAST_SNAPSHOT.with(|s| *s.borrow()) else {
-        sample_tick();
+        set_overlay_needs_render(hwnd, true);
         return;
     };
-    let cfg = config();
     let row = if ov.vertical {
-        format_frame_vertical(&snapshot, &cfg)
+        format_frame_vertical(&snapshot, cfg)
     } else {
-        format_frame(&snapshot, &cfg)
+        format_frame(&snapshot, cfg)
     };
-    resize_overlay(hwnd, &row, ov.vertical);
-    apply_position(hwnd);
+    let reserves = frame_reserves(&row, cfg, ov.vertical);
+    resize_overlay(hwnd, &row, ov.vertical, cfg, &reserves);
+    apply_position(hwnd, cfg);
     if !IsWindowVisible(hwnd).as_bool() {
         set_overlay_needs_render(hwnd, true);
         return;
     }
-    render_layered(hwnd, &row, ov.vertical);
+    render_layered(hwnd, &row, ov.vertical, cfg, &reserves);
     set_overlay_needs_render(hwnd, false);
 }
 
@@ -512,7 +530,13 @@ pub(crate) unsafe fn draw_frame(
     Some(pixels)
 }
 
-pub(crate) unsafe fn render_layered(hwnd: HWND, row: &FormattedRow, vertical: bool) {
+pub(crate) unsafe fn render_layered(
+    hwnd: HWND,
+    row: &FormattedRow,
+    vertical: bool,
+    cfg: &Config,
+    reserves: &FrameReserves,
+) {
     let mut win_rc = RECT::default();
     if GetWindowRect(hwnd, &mut win_rc).is_err() {
         return;
@@ -524,9 +548,7 @@ pub(crate) unsafe fn render_layered(hwnd: HWND, row: &FormattedRow, vertical: bo
     }
 
     let (_, face) = ui_font();
-    let cfg = config();
     let dpi = dpi_for(hwnd);
-    let reserves = frame_reserves(row, &cfg, vertical);
     let pad = pad_px(dpi, vertical);
     let content_offset = if !vertical && reserves.has_slots() {
         pad + width_slack_px(dpi, vertical) / 2
@@ -540,12 +562,12 @@ pub(crate) unsafe fn render_layered(hwnd: HWND, row: &FormattedRow, vertical: bo
         vertical,
         cfg.display.item_spacing as i32,
         content_offset,
-        indicator_text_rgb(),
+        indicator_text_rgb(cfg),
         effective_font_height_for(hwnd, vertical),
         TEXT_WEIGHT.load(Ordering::Relaxed),
         &face,
         scale_px(FRAME_LINE_PAD_PX, dpi),
-        Some(&reserves),
+        Some(reserves),
     ) else {
         return;
     };

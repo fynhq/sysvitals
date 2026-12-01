@@ -20,7 +20,7 @@ pub(crate) use wndproc::*;
 
 use std::cell::RefCell;
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicIsize, AtomicU32, AtomicU64, Ordering};
-use std::sync::{Mutex, OnceLock, RwLock};
+use std::sync::{Arc, Mutex, OnceLock, RwLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use sysvitals_core::format::FormattedRow;
@@ -137,7 +137,7 @@ static LIGHT_THEME: AtomicU32 = AtomicU32::new(0);
 static TEXT_WEIGHT: AtomicI32 = AtomicI32::new(600);
 static HIGH_CONTRAST: AtomicU32 = AtomicU32::new(0);
 static HC_TEXT: AtomicU32 = AtomicU32::new(0);
-static CONFIG: OnceLock<RwLock<Config>> = OnceLock::new();
+static CONFIG: OnceLock<RwLock<Arc<Config>>> = OnceLock::new();
 static CONFIG_LOAD_FAILED: AtomicBool = AtomicBool::new(false);
 static CONFIG_FROM_FILE: AtomicBool = AtomicBool::new(false);
 static WIN11_CENTERED: AtomicU32 = AtomicU32::new(u32::MAX);

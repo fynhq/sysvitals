@@ -46,19 +46,19 @@ pub(crate) unsafe fn win11_centered_taskbar() -> bool {
     centered
 }
 
-pub(crate) fn theme_is_light() -> bool {
-    match config().display.theme {
+pub(crate) fn theme_is_light(cfg: &Config) -> bool {
+    match cfg.display.theme {
         Theme::Auto => LIGHT_THEME.load(Ordering::Relaxed) == 1,
         Theme::Light => true,
         Theme::Dark => false,
     }
 }
 
-pub(crate) fn indicator_text_rgb() -> (u32, u32, u32) {
+pub(crate) fn indicator_text_rgb(cfg: &Config) -> (u32, u32, u32) {
     if HIGH_CONTRAST.load(Ordering::Relaxed) == 1 {
         let bgr = HC_TEXT.load(Ordering::Relaxed);
         (bgr & 0xFF, (bgr >> 8) & 0xFF, (bgr >> 16) & 0xFF)
-    } else if theme_is_light() {
+    } else if theme_is_light(cfg) {
         (0, 0, 0)
     } else {
         (255, 255, 255)

@@ -3,37 +3,42 @@
 use super::*;
 use std::path::{Path, PathBuf};
 
-pub(crate) fn config() -> Config {
-    CONFIG
-        .get_or_init(|| {
-            // A failed initial config read falls back to defaults and is retried by the 500 ms poll, not pinned forever.
-            let loaded = match CONFIG_WATCHER.with(|watcher| watcher.borrow_mut().load_initial()) {
-                Ok((c, issues, source)) => {
-                    log_sanitize_issues("config repair", &issues);
-                    CONFIG_LOAD_FAILED.store(false, Ordering::Relaxed);
-                    CONFIG_FROM_FILE.store(
-                        source == sysvitals_core::config::ConfigSource::File,
-                        Ordering::Relaxed,
-                    );
-                    c
-                }
-                Err(e) => {
-                    log_event("WARN", &format!("config load failed: {e}; using defaults"));
-                    CONFIG_LOAD_FAILED.store(true, Ordering::Relaxed);
-                    CONFIG_FROM_FILE.store(false, Ordering::Relaxed);
-                    Config::default()
-                }
-            };
-            RwLock::new(loaded)
-        })
-        .read()
-        .expect("config lock")
+fn load_config() -> Config {
+    // A failed initial config read falls back to defaults and is retried by the 500 ms poll, not pinned forever.
+    match CONFIG_WATCHER.with(|watcher| watcher.borrow_mut().load_initial()) {
+        Ok((c, issues, source)) => {
+            log_sanitize_issues("config repair", &issues);
+            CONFIG_LOAD_FAILED.store(false, Ordering::Relaxed);
+            CONFIG_FROM_FILE.store(
+                source == sysvitals_core::config::ConfigSource::File,
+                Ordering::Relaxed,
+            );
+            c
+        }
+        Err(e) => {
+            log_event("WARN", &format!("config load failed: {e}; using defaults"));
+            CONFIG_LOAD_FAILED.store(true, Ordering::Relaxed);
+            CONFIG_FROM_FILE.store(false, Ordering::Relaxed);
+            Config::default()
+        }
+    }
+}
+
+// Hot path: clone the Arc, not the Config; the snapshot stays alive without holding the lock.
+pub(crate) fn config_arc() -> Arc<Config> {
+    let slot = CONFIG.get_or_init(|| RwLock::new(Arc::new(load_config())));
+    slot.read()
+        .unwrap_or_else(|error| error.into_inner())
         .clone()
+}
+
+pub(crate) fn config() -> Config {
+    config_arc().as_ref().clone()
 }
 
 pub(crate) fn store_config(new: Config) {
     if let Some(slot) = CONFIG.get() {
-        *slot.write().expect("config lock") = new;
+        *slot.write().unwrap_or_else(|error| error.into_inner()) = Arc::new(new);
     }
 }
 

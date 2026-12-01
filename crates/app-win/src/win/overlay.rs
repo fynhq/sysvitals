@@ -675,7 +675,7 @@ unsafe fn hide_overlay_for_missing_taskbar(hwnd: HWND) {
     let _ = ShowWindow(hwnd, SW_HIDE);
 }
 
-pub(crate) unsafe fn reposition_overlay(hwnd: HWND) {
+unsafe fn reposition_overlay(hwnd: HWND, cfg: &Config) {
     let Some(ov) = overlay_by_hwnd(hwnd) else {
         return;
     };
@@ -708,17 +708,17 @@ pub(crate) unsafe fn reposition_overlay(hwnd: HWND) {
         if monitor_changed {
             log_event("INFO", "taskbar moved to another monitor; re-measuring");
         }
-        relayout_overlay(hwnd);
+        relayout_overlay_with(hwnd, cfg);
         return;
     }
     if overlay_needs_render(hwnd) {
-        relayout_overlay(hwnd);
+        relayout_overlay_with(hwnd, cfg);
         return;
     }
-    apply_position_with_info(hwnd, info);
+    apply_position_with_info(hwnd, info, cfg);
 }
 
-pub(crate) unsafe fn apply_position(hwnd: HWND) {
+pub(crate) unsafe fn apply_position(hwnd: HWND, cfg: &Config) {
     let Some(ov) = overlay_by_hwnd(hwnd) else {
         return;
     };
@@ -727,7 +727,7 @@ pub(crate) unsafe fn apply_position(hwnd: HWND) {
         return;
     };
     maintain_visibility(hwnd);
-    apply_position_with_info(hwnd, info);
+    apply_position_with_info(hwnd, info, cfg);
 }
 
 struct PlacementInput {
@@ -791,13 +791,12 @@ fn placement(input: PlacementInput) -> Placement {
     }
 }
 
-pub(crate) unsafe fn apply_position_with_info(hwnd: HWND, info: TaskbarInfo) {
+pub(crate) unsafe fn apply_position_with_info(hwnd: HWND, info: TaskbarInfo, cfg: &Config) {
     let Some(ov) = overlay_by_hwnd(hwnd) else {
         return;
     };
     maintain_z_above_taskbar(hwnd, ov.taskbar);
     let bar = info.rect;
-    let cfg = config();
     let w = ov.win_w;
     let h = ov.win_h;
     if w <= 0 || h <= 0 {
@@ -972,8 +971,9 @@ pub(crate) unsafe fn reconcile_overlays() {
 
 pub(crate) fn reposition_all() {
     let hwnds: Vec<HWND> = OVERLAYS.with(|slot| slot.borrow().iter().map(|o| o.hwnd).collect());
+    let cfg = config_arc();
     for hwnd in hwnds {
-        unsafe { reposition_overlay(hwnd) };
+        unsafe { reposition_overlay(hwnd, &cfg) };
     }
 }
 
