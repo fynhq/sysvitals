@@ -566,18 +566,27 @@ impl Render for SettingsView {
         #[cfg(not(any(windows, target_os = "macos")))]
         let mut root = v_flex().size_full();
 
-        let error_banner_content = if self.config_read_failed {
-            Some((
-                t(lang, "settings.load_failed").to_string(),
-                t(lang, "settings.load_failed_hint").to_string(),
-            ))
-        } else if self.save_failed.get() {
+        let error_banner_content = if self.save_failed.get() {
             Some((
                 t(lang, "settings.save_failed").to_string(),
                 t(lang, "settings.save_failed_hint").to_string(),
             ))
         } else {
-            None
+            match &self.config_notice {
+                Some(ConfigLoadNotice::ReadFailed) => Some((
+                    t(lang, "settings.load_failed").to_string(),
+                    t(lang, "settings.load_failed_hint").to_string(),
+                )),
+                Some(ConfigLoadNotice::ResetAfterBackup { backup }) => Some((
+                    t(lang, "settings.config_reset").to_string(),
+                    format!(
+                        "{} {}",
+                        t(lang, "settings.config_reset_hint"),
+                        backup.display()
+                    ),
+                )),
+                None => None,
+            }
         };
         if let Some((title, hint)) = error_banner_content {
             root = root.child(

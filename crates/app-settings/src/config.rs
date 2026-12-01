@@ -39,15 +39,34 @@ pub(crate) fn backup_corrupt_config(
     }
 }
 
-pub(crate) fn load_config_with_backup() -> (Config, bool) {
+pub(crate) enum ConfigLoadNotice {
+    ResetAfterBackup { backup: std::path::PathBuf },
+    ReadFailed,
+}
+
+pub(crate) struct LoadedConfig {
+    pub(crate) config: Config,
+    pub(crate) save_enabled: bool,
+    pub(crate) notice: Option<ConfigLoadNotice>,
+}
+
+pub(crate) fn load_config_with_backup() -> LoadedConfig {
     let Ok(path) = sysvitals_core::config::config_path() else {
         log_event(
             "WARN",
             "settings: cannot resolve the config path; using defaults",
         );
-        return (Config::default(), false);
+        return LoadedConfig {
+            config: Config::default(),
+            save_enabled: false,
+            notice: Some(ConfigLoadNotice::ReadFailed),
+        };
     };
-    let text = match std::fs::read_to_string(&path) {
+    load_config_at(&path)
+}
+
+fn load_config_at(path: &std::path::Path) -> LoadedConfig {
+    let text = match std::fs::read_to_string(path) {
         Ok(text) => text,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
             log_event(
@@ -57,20 +76,25 @@ pub(crate) fn load_config_with_backup() -> (Config, bool) {
                     path.display()
                 ),
             );
-            return (Config::default(), true);
+            return LoadedConfig {
+                config: Config::default(),
+                save_enabled: true,
+                notice: None,
+            };
         }
         Err(e) => {
             if e.kind() == std::io::ErrorKind::InvalidData {
-                let backed_up =
-                    backup_corrupt_config(&path, &format!("config is not valid UTF-8: {e}"))
-                        .is_some();
-                return (Config::default(), backed_up);
+                return reset_after_backup(path, &format!("config is not valid UTF-8: {e}"));
             }
             log_event(
                 "WARN",
                 &format!("settings: config read failed: {e}; using defaults and disabling saves"),
             );
-            return (Config::default(), false);
+            return LoadedConfig {
+                config: Config::default(),
+                save_enabled: false,
+                notice: Some(ConfigLoadNotice::ReadFailed),
+            };
         }
     };
     match Config::from_toml_str(&text) {
@@ -80,19 +104,34 @@ pub(crate) fn load_config_with_backup() -> (Config, bool) {
                 "INFO",
                 &format!("settings: config loaded from {}", path.display()),
             );
-            (cfg, true)
+            LoadedConfig {
+                config: cfg,
+                save_enabled: true,
+                notice: None,
+            }
         }
-        Err(e) => {
-            let backed_up =
-                backup_corrupt_config(&path, &format!("config parse failed: {e}")).is_some();
-            (Config::default(), backed_up)
-        }
+        Err(e) => reset_after_backup(path, &format!("config parse failed: {e}")),
+    }
+}
+
+fn reset_after_backup(path: &std::path::Path, reason: &str) -> LoadedConfig {
+    match backup_corrupt_config(path, reason) {
+        Some(backup) => LoadedConfig {
+            config: Config::default(),
+            save_enabled: true,
+            notice: Some(ConfigLoadNotice::ResetAfterBackup { backup }),
+        },
+        None => LoadedConfig {
+            config: Config::default(),
+            save_enabled: false,
+            notice: Some(ConfigLoadNotice::ReadFailed),
+        },
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::backup_corrupt_config;
+    use super::{backup_corrupt_config, load_config_at, ConfigLoadNotice};
 
     fn temp_dir(tag: &str) -> std::path::PathBuf {
         let stamp = std::time::SystemTime::now()
@@ -133,6 +172,35 @@ mod tests {
         std::fs::create_dir_all(&dir).expect("create the temp directory");
         let path = dir.join("config.toml");
         assert!(backup_corrupt_config(&path, "test").is_none());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_missing_config_keeps_saving_enabled_without_a_notice() {
+        let dir = temp_dir("load-missing");
+        std::fs::create_dir_all(&dir).expect("create the temp directory");
+        let loaded = load_config_at(&dir.join("config.toml"));
+        assert!(loaded.save_enabled);
+        assert!(loaded.notice.is_none());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_repaired_config_reports_its_backup_and_keeps_saving_enabled() {
+        let dir = temp_dir("load-corrupt");
+        std::fs::create_dir_all(&dir).expect("create the temp directory");
+        let path = dir.join("config.toml");
+        std::fs::write(&path, "not = [valid").expect("write the corrupt file");
+
+        let loaded = load_config_at(&path);
+        assert!(loaded.save_enabled);
+        let Some(ConfigLoadNotice::ResetAfterBackup { backup }) = loaded.notice else {
+            panic!("a backed-up reset must be reported to the UI");
+        };
+        assert_eq!(
+            std::fs::read_to_string(&backup).expect("read the backup"),
+            "not = [valid"
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

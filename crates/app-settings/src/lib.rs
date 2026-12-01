@@ -50,6 +50,12 @@ const INSTANCE_LOCK_NAME: &str = "Local\\SysVitalsSettings_SingleInstance";
 #[cfg(not(windows))]
 const INSTANCE_LOCK_NAME: &str = "settings.lock";
 
+thread_local! {
+    // A window handle's root view is Root<SettingsView>, so keep the typed view for save-before-move.
+    static OPEN_SETTINGS_VIEW: std::cell::RefCell<Option<WeakEntity<SettingsView>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
 pub fn run() {
     let started = Instant::now();
     sysvitals_panel::install_panic_hook();
@@ -130,7 +136,10 @@ fn open_settings_window(
     monitor: Option<DisplayId>,
     request_started: Instant,
 ) -> Option<AnyWindowHandle> {
-    let (cfg, config_read_ok) = load_config_with_backup();
+    let loaded = load_config_with_backup();
+    let cfg = loaded.config;
+    let save_enabled = loaded.save_enabled;
+    let load_notice = loaded.notice;
     log_event(
         "INFO",
         &format!(
@@ -185,15 +194,16 @@ fn open_settings_window(
     set_macos_activation_policy(objc2_app_kit::NSApplicationActivationPolicy::Regular);
 
     let opened = gpui_kit::open_window(window_options, cx, move |window, cx| {
-        cx.new(|cx| SettingsView::new(cfg, config_read_ok, window, cx, initial_size))
+        cx.new(|cx| SettingsView::new(cfg, save_enabled, load_notice, window, cx, initial_size))
     });
-    let (window_handle, _view) = match opened {
+    let (window_handle, view) = match opened {
         Ok(opened) => opened,
         Err(e) => {
             log_event("WARN", &format!("settings: open window failed: {e}"));
             return None;
         }
     };
+    OPEN_SETTINGS_VIEW.with(|slot| *slot.borrow_mut() = Some(view.downgrade()));
 
     log_event(
         "INFO",
@@ -330,6 +340,17 @@ fn show_settings(
             "INFO",
             "settings: moving the window to the requested display",
         );
+        let previous = OPEN_SETTINGS_VIEW.with(|slot| slot.borrow().clone());
+        let saved = previous
+            .and_then(|view| view.update(cx, |view, cx| view.save(cx)).ok())
+            .unwrap_or(false);
+        if !saved {
+            log_event(
+                "WARN",
+                "settings: keeping the existing window because it could not be saved before the move",
+            );
+            return;
+        }
         if open_settings_window(cx, anchor, monitor, request_started).is_some() {
             let removed = handle
                 .update(cx, |_, window, _| window.remove_window())

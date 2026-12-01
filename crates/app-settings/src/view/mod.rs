@@ -49,7 +49,8 @@ pub(crate) struct SettingsView {
     pub(crate) vertical_taskbar: bool,
     pub(crate) last_accent: Option<u32>,
     pub(crate) save_failed: std::cell::Cell<bool>,
-    pub(crate) config_read_failed: bool,
+    pub(crate) config_save_enabled: bool,
+    pub(crate) config_notice: Option<ConfigLoadNotice>,
     pub(crate) last_saved_toml: Option<String>,
     pub(crate) last_taskbar_probe: Option<Instant>,
     #[cfg(windows)]
@@ -66,7 +67,8 @@ pub(crate) struct SettingsView {
 impl SettingsView {
     pub(crate) fn new(
         cfg: Config,
-        config_read_ok: bool,
+        config_save_enabled: bool,
+        config_notice: Option<ConfigLoadNotice>,
         window: &mut Window,
         cx: &mut Context<Self>,
         initial_size: gpui_kit::Size<Pixels>,
@@ -244,7 +246,8 @@ impl SettingsView {
             vertical_taskbar: taskbar_is_vertical(),
             last_accent: None,
             save_failed: std::cell::Cell::new(false),
-            config_read_failed: !config_read_ok,
+            config_save_enabled,
+            config_notice,
             last_saved_toml,
             last_taskbar_probe: Some(Instant::now()),
             #[cfg(windows)]
@@ -306,9 +309,9 @@ impl SettingsView {
         cfg
     }
 
-    pub(crate) fn save(&mut self, cx: &App) {
-        if self.config_read_failed {
-            return;
+    pub(crate) fn save(&mut self, cx: &App) -> bool {
+        if !self.config_save_enabled {
+            return false;
         }
         let ui = self.collect_config(cx);
         let Ok(path) = sysvitals_core::config::config_path() else {
@@ -317,7 +320,7 @@ impl SettingsView {
                 "settings: cannot resolve the config path; save skipped",
             );
             self.save_failed.set(true);
-            return;
+            return false;
         };
         let mut cfg = match Config::load(&path) {
             Ok((disk, issues)) => {
@@ -330,7 +333,7 @@ impl SettingsView {
                     &format!("settings: config merge read failed: {e}; save skipped"),
                 );
                 self.save_failed.set(true);
-                return;
+                return false;
             }
         };
         let disk_auto_start_explicit = cfg.startup.auto_start_explicit;
@@ -342,11 +345,11 @@ impl SettingsView {
             Err(e) => {
                 log_event("WARN", &format!("settings: config serialize failed: {e}"));
                 self.save_failed.set(true);
-                return;
+                return false;
             }
         };
         if self.last_saved_toml.as_deref() == Some(text.as_str()) {
-            return;
+            return true;
         }
         let result = cfg.save(&path);
         if let Err(e) = &result {
@@ -372,6 +375,7 @@ impl SettingsView {
             self.last_saved_toml = Some(text);
         }
         self.save_failed.set(result.is_err());
+        result.is_ok()
     }
 
     pub(crate) fn refresh_localized_items(&mut self, window: &mut Window, cx: &mut Context<Self>) {
