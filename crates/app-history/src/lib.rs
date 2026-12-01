@@ -326,10 +326,6 @@ fn start_history_host(
                         "INFO",
                         "history: resident host reattached the DirectX device for a panel request",
                     );
-                    idle_since = None;
-                    idle_handled = false;
-                    gpu_release_handled = false;
-                    gpu_retry_at = None;
                 } else {
                     log_event(
                         "WARN",
