@@ -239,28 +239,10 @@ pub fn system_accent_hex() -> Option<u32> {
 }
 
 fn rgb_hex_to_hsla(hex: u32) -> Hsla {
-    let r = ((hex >> 16) & 0xFF) as f32 / 255.0;
-    let g = ((hex >> 8) & 0xFF) as f32 / 255.0;
-    let b = (hex & 0xFF) as f32 / 255.0;
-    let max = r.max(g).max(b);
-    let min = r.min(g).min(b);
-    let l = (max + min) * 0.5;
-    if (max - min).abs() < 1e-6 {
-        return hsla(0.0, 0.0, l, 1.0);
-    }
-    let d = max - min;
-    let s = if l > 0.5 {
-        d / (2.0 - max - min)
-    } else {
-        d / (max + min)
-    };
-    let h = if (max - r).abs() < 1e-6 {
-        ((g - b) / d + if g < b { 6.0 } else { 0.0 }) / 6.0
-    } else if (max - g).abs() < 1e-6 {
-        ((b - r) / d + 2.0) / 6.0
-    } else {
-        ((r - g) / d + 4.0) / 6.0
-    };
+    let red = ((hex >> 16) & 0xFF) as u8;
+    let green = ((hex >> 8) & 0xFF) as u8;
+    let blue = (hex & 0xFF) as u8;
+    let (h, s, l) = sysvitals_core::color::rgb_to_hsl(red, green, blue);
     hsla(h, s, l, 1.0)
 }
 

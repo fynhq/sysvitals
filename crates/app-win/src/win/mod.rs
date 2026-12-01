@@ -30,8 +30,9 @@ use sysvitals_core::{
 };
 use sysvitals_support::{
     acquire_instance_lock, hkcu_dword, log_event, log_sanitize_issues, os_build_number,
-    resolve_wait_cursor, taskbar_al, utf16, AutoStartController, AutoStartOutcome, ConfigEvent,
-    InstanceLock, RespawnPolicy, WaitCursorNext, PERSONALIZE_KEY, SV_BUILD_ID,
+    resolve_child_next, resolve_wait_cursor, taskbar_al, utf16, AutoStartController,
+    AutoStartOutcome, ChildNext, ConfigEvent, InstanceLock, RespawnPolicy, WaitCursorNext,
+    PERSONALIZE_KEY, SV_BUILD_ID,
 };
 use windows::core::{Interface, BOOL, PCWSTR};
 use windows::Win32::Foundation::{

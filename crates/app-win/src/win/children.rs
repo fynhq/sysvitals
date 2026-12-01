@@ -463,43 +463,40 @@ fn launch_history(hwnd: HWND) {
 }
 
 pub(crate) fn toggle_history(hwnd: HWND) {
-    let (pid, launching, prewarm, shown, started_at) = {
+    const LAUNCH_GRACE_MS: u64 = 3_000;
+    let (alive, launching, prewarm, shown, elapsed_ms) = {
         let mut child = lock(&HISTORY);
         let alive = child_alive(&mut child, "history");
         (
-            if alive { child.pid } else { 0 },
+            alive,
             child.launching,
             child.prewarm,
             child.shown,
-            child.started_at,
+            child.started_at.map(|at| at.elapsed().as_millis() as u64),
         )
     };
-    if launching {
-        if prewarm {
+    match resolve_child_next(
+        alive,
+        launching,
+        prewarm,
+        shown,
+        elapsed_ms,
+        LAUNCH_GRACE_MS,
+    ) {
+        ChildNext::Spawn => launch_history(hwnd),
+        ChildNext::Watch => log_event(
+            "INFO",
+            "history launch skipped: the popup is still starting",
+        ),
+        ChildNext::Ignore => log_event(
+            "INFO",
+            "history: popup is still starting; ignoring the click",
+        ),
+        ChildNext::Request => {
             if let Err(error) = panel_request(hwnd, PANEL_HISTORY, PanelAction::Toggle) {
                 log_event("WARN", &format!("history: request failed: {error}"));
             }
-        } else {
-            log_event(
-                "INFO",
-                "history launch skipped: the popup is still starting",
-            );
         }
-        return;
-    }
-    if pid == 0 {
-        launch_history(hwnd);
-        return;
-    }
-    if !shown && !prewarm && started_at.is_some_and(|at| at.elapsed() < Duration::from_secs(3)) {
-        log_event(
-            "INFO",
-            "history: popup is still starting; ignoring the click",
-        );
-        return;
-    }
-    if let Err(error) = panel_request(hwnd, PANEL_HISTORY, PanelAction::Toggle) {
-        log_event("WARN", &format!("history: request failed: {error}"));
     }
 }
 

@@ -3,6 +3,7 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
 fn main() {
+    sysvitals_support::sweep_panel_temp_files();
     let mode = std::env::args()
         .skip(1)
         .find(|arg| arg == "--settings" || arg == "--history");
