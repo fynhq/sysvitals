@@ -28,9 +28,9 @@ publish = false
 
 [workspace.dependencies]
 # Single source of truth for versions; crates inherit with `workspace = true`.
-sysinfo = { version = "=0.40.4", default-features = false, features = ["system", "network"] }
+sysinfo = { version = "=0.40.5", default-features = false, features = ["system", "network"] }
 serde = { version = "=1.0.229", features = ["derive"] }
-toml = "=1.2.2"
+toml = "=1.2.3"
 anyhow = "=1.0.105"
 directories = "=6.0.0"
 # `bundled` statically embeds SQLite so there is no system-library dependency
