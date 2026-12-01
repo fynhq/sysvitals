@@ -50,6 +50,39 @@ pub fn trim_working_set() {
 #[cfg(not(windows))]
 pub fn trim_working_set() {}
 
+// Detach DirectX/VSync while a resident host has been windowless for a long idle spell; the
+// device is reattached before the next window opens. The process and its warm state stay alive.
+#[cfg(windows)]
+pub async fn set_gpu_windowed(cx: &mut AsyncApp, windowed: bool) -> bool {
+    let current = cx.update(|app| app.graphical_environment().is_some());
+    if current == windowed {
+        return current;
+    }
+    let request = if windowed {
+        gpui_kit::WindowingRequest::Windowed(gpui_kit::GraphicalEnvironment::detect())
+    } else {
+        gpui_kit::WindowingRequest::Headless
+    };
+    match cx.update(|app| app.request_windowing(request)).await {
+        Ok(()) => windowed,
+        Err(error) => {
+            log_event(
+                "WARN",
+                &format!(
+                    "panel: {} the DirectX device failed: {error}",
+                    if windowed { "attaching" } else { "releasing" }
+                ),
+            );
+            current
+        }
+    }
+}
+
+#[cfg(not(windows))]
+pub async fn set_gpu_windowed(_cx: &mut AsyncApp, _windowed: bool) -> bool {
+    true
+}
+
 // Windows only grants SetForegroundWindow to a process that received the last input or is
 // still starting up, so a long-lived host borrows the foreground thread's input state.
 #[cfg(windows)]

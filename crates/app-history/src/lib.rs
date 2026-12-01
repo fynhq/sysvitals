@@ -22,9 +22,10 @@ use sysvitals_panel::set_per_monitor_dpi_aware;
 use sysvitals_panel::{
     acquire_instance_lock, anchor_arg, anchor_monitor_arg, anchor_visible_bounds, backdrop_for,
     detect_material, layout_rect, log_event, log_sanitize_issues, observe_system_appearance,
-    prewarm_arg, resolve_panel_target, spawn_accent_watch, take_panel_request, trim_working_set,
-    unix_ms, window_display_id, ConfigEvent, InstanceLock, PanelAction, PanelSurface, PanelTarget,
-    CONTROL_RADIUS, PANEL_HISTORY, PANEL_REQUEST_MAX_AGE_MS, PANEL_REQUEST_POLL_MS,
+    prewarm_arg, resolve_panel_target, set_gpu_windowed, spawn_accent_watch, take_panel_request,
+    trim_working_set, unix_ms, window_display_id, ConfigEvent, InstanceLock, PanelAction,
+    PanelSurface, PanelTarget, CONTROL_RADIUS, PANEL_HISTORY, PANEL_REQUEST_MAX_AGE_MS,
+    PANEL_REQUEST_POLL_MS,
 };
 #[cfg(windows)]
 use sysvitals_panel::{
@@ -35,6 +36,14 @@ static START: OnceLock<Instant> = OnceLock::new();
 static OPEN_STARTED: Mutex<Option<Instant>> = Mutex::new(None);
 
 static WINDOW_CREATED_MS: AtomicU64 = AtomicU64::new(0);
+
+// A resident host keeps the DirectX device and VSync thread warm; release them only after a long
+// windowless spell so ordinary reopen stays fast while idle memory drops.
+const GPU_IDLE_RELEASE: Duration = Duration::from_secs(10 * 60);
+
+fn gpu_release_due(idle_for: Duration, release_handled: bool, retry_due: bool) -> bool {
+    !release_handled && idle_for >= GPU_IDLE_RELEASE && retry_due
+}
 
 fn begin_open() -> Instant {
     let now = Instant::now();
@@ -246,6 +255,8 @@ fn start_history_host(
     cx.spawn(async move |cx| {
         let mut idle_since: Option<Instant> = None;
         let mut idle_handled = false;
+        let mut gpu_release_handled = false;
+        let mut gpu_retry_at: Option<Instant> = None;
         loop {
             cx.background_executor()
                 .timer(Duration::from_millis(PANEL_REQUEST_POLL_MS))
@@ -256,17 +267,39 @@ fn start_history_host(
                     if idle_since.is_none() {
                         idle_since = Some(Instant::now());
                         idle_handled = false;
+                        gpu_release_handled = false;
+                        gpu_retry_at = None;
                     }
-                    if !idle_handled
-                        && idle_since.is_some_and(|at| at.elapsed() >= Duration::from_secs(2))
-                    {
+                    let idle_for = idle_since.map_or(Duration::ZERO, |at| at.elapsed());
+                    if !idle_handled && idle_for >= Duration::from_secs(2) {
                         trim_working_set();
                         idle_handled = true;
                         log_event("INFO", "history: resident host trimmed its working set");
                     }
+                    if gpu_release_due(
+                        idle_for,
+                        gpu_release_handled,
+                        gpu_retry_at.is_none_or(|at| Instant::now() >= at),
+                    ) {
+                        gpu_release_handled = true;
+                        if cx.update(|app| app.graphical_environment().is_some()) {
+                            if set_gpu_windowed(cx, false).await {
+                                trim_working_set();
+                                log_event(
+                                    "INFO",
+                                    "history: resident host released the DirectX device after 10m without a window",
+                                );
+                            } else {
+                                gpu_release_handled = false;
+                                gpu_retry_at = Some(Instant::now() + Duration::from_secs(60));
+                            }
+                        }
+                    }
                 } else {
                     idle_since = None;
                     idle_handled = false;
+                    gpu_release_handled = false;
+                    gpu_retry_at = None;
                 }
             }
 
@@ -287,6 +320,25 @@ fn start_history_host(
                 log_event("INFO", "history: stale panel request ignored");
                 continue;
             }
+            if resident && cx.update(|app| app.graphical_environment().is_none()) {
+                if set_gpu_windowed(cx, true).await {
+                    log_event(
+                        "INFO",
+                        "history: resident host reattached the DirectX device for a panel request",
+                    );
+                    idle_since = None;
+                    idle_handled = false;
+                    gpu_release_handled = false;
+                    gpu_retry_at = None;
+                } else {
+                    log_event(
+                        "WARN",
+                        "history: DirectX device unavailable; exiting so the next click can retry",
+                    );
+                    cx.update(|app| app.quit());
+                    return;
+                }
+            }
             let result = cx.update(|app| {
                 apply_history_request(
                     app,
@@ -303,6 +355,8 @@ fn start_history_host(
             }
             idle_since = None;
             idle_handled = false;
+            gpu_release_handled = false;
+            gpu_retry_at = None;
         }
     })
     .detach();
@@ -386,4 +440,22 @@ fn apply_history_request(
     open_history(cx, anchor, monitor, ready_file)
         .map(|_| ())
         .ok_or_else(|| "open_history_window returned no window".to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{gpu_release_due, GPU_IDLE_RELEASE};
+    use std::time::Duration;
+
+    #[test]
+    fn gpu_release_waits_for_the_full_idle_spell() {
+        assert!(!gpu_release_due(
+            GPU_IDLE_RELEASE - Duration::from_secs(1),
+            false,
+            true
+        ));
+        assert!(gpu_release_due(GPU_IDLE_RELEASE, false, true));
+        assert!(!gpu_release_due(GPU_IDLE_RELEASE, true, true));
+        assert!(!gpu_release_due(GPU_IDLE_RELEASE, false, false));
+    }
 }
