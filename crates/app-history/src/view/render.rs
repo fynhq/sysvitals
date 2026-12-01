@@ -64,7 +64,7 @@ impl Render for HistoryView {
         let points = self.points();
         let loading = self.data_loading;
         let empty = self.buckets.is_empty();
-        let data_error = self.data_error_logged;
+        let data_error = self.data_error;
         let live = self.range.auto_refresh();
         let latest = self.buckets.last().copied();
         let cpu_value = latest
@@ -80,10 +80,20 @@ impl Render for HistoryView {
         };
         let status = if loading {
             Some((t(lang, "chart.loading").to_string(), None))
-        } else if data_error && empty {
+        } else if data_error {
             Some((
                 t(lang, "chart.error").to_string(),
-                Some(t(lang, "chart.error_hint").to_string()),
+                Some(
+                    t(
+                        lang,
+                        if empty {
+                            "chart.error_hint"
+                        } else {
+                            "chart.error_stale_hint"
+                        },
+                    )
+                    .to_string(),
+                ),
             ))
         } else if empty {
             Some((
@@ -184,6 +194,8 @@ impl Render for HistoryView {
                     this.range = r;
                     this.buckets.clear();
                     this.query = None;
+                    this.loaded_query = None;
+                    this.data_error = false;
                     this.data_error_logged = false;
                     this.begin_series_draw();
                     this.load_data(cx);
@@ -199,6 +211,8 @@ impl Render for HistoryView {
             t(lang, "chart.copy_failed").to_string()
         } else if copy_disabled && loading {
             t(lang, "chart.loading").to_string()
+        } else if copy_disabled && data_error {
+            t(lang, "chart.error").to_string()
         } else if copy_disabled && empty {
             t(lang, "chart.no_data").to_string()
         } else {
@@ -425,7 +439,7 @@ impl Render for HistoryView {
                 .child(series_overlay),
         );
         let status_color = cx.theme().foreground.opacity(0.6);
-        let status_is_error = !loading && data_error && empty;
+        let status_is_error = !loading && data_error;
         if let Some((title, hint)) = status {
             let mut message = v_flex()
                 .id("chart-status")

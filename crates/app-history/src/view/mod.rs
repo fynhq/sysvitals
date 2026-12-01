@@ -42,10 +42,14 @@ pub(crate) struct HistoryView {
     pub(crate) range: TimeRange,
     pub(crate) buckets: Vec<Bucket>,
     pub(crate) data_loading: bool,
+    // `query` is the latest request (used for retry pacing); `loaded_query` describes `buckets`
+    // and must only advance after a successful load so stale data keeps its original time axis.
     pub(crate) query: Option<VisibleQuery>,
+    pub(crate) loaded_query: Option<VisibleQuery>,
     pub(crate) load_seq: u64,
     pub(crate) retry_at: Option<Instant>,
     pub(crate) retry_attempts: u32,
+    pub(crate) data_error: bool,
     pub(crate) data_error_logged: bool,
     pub(crate) first_data_logged: bool,
     pub(crate) copied: bool,
@@ -107,9 +111,11 @@ impl HistoryView {
             buckets: Vec::new(),
             data_loading: false,
             query: None,
+            loaded_query: None,
             load_seq: 0,
             retry_at: None,
             retry_attempts: 0,
+            data_error: false,
             data_error_logged: false,
             first_data_logged: false,
             copied: false,
@@ -147,7 +153,7 @@ impl HistoryView {
             self.pending_draw = false;
             return;
         }
-        if self.data_loading || self.query.is_none() || self.buckets.is_empty() {
+        if self.data_loading || self.loaded_query.is_none() || self.buckets.is_empty() {
             return;
         }
         if self.points().len() < 2 {
@@ -159,7 +165,7 @@ impl HistoryView {
     }
 
     pub(crate) fn note_series_data(&mut self) {
-        let Some(query) = self.query else {
+        let Some(query) = self.loaded_query else {
             self.last_series = None;
             self.series_fx = None;
             return;

@@ -83,7 +83,9 @@ impl HistoryView {
                     Ok(buckets) => {
                         let empty = buckets.is_empty();
                         view.buckets = buckets;
+                        view.loaded_query = Some(query);
                         view.trim_leading_gap();
+                        view.data_error = false;
                         view.data_error_logged = false;
                         if !view.first_data_logged {
                             view.first_data_logged = true;
@@ -104,6 +106,7 @@ impl HistoryView {
                         }
                     }
                     Err(e) => {
+                        view.data_error = true;
                         view.log_data_error(format!("history: query failed: {e}"));
                         if !view.range.auto_refresh() {
                             view.arm_static_retry();
@@ -118,24 +121,27 @@ impl HistoryView {
     }
 
     fn trim_leading_gap(&mut self) {
-        if let Some(query) = self.query.as_mut() {
+        if let Some(query) = self.loaded_query.as_mut() {
             trim_leading_gap(query, &self.buckets);
         }
     }
 
     pub(crate) fn points(&self) -> Vec<ChartPoint> {
-        self.query
+        self.loaded_query
             .map_or_else(Vec::new, |query| points(query, &self.buckets))
     }
 
     pub(crate) fn axis_labels(&self) -> Vec<(f32, String)> {
-        self.query.map_or_else(Vec::new, |query| {
+        self.loaded_query.map_or_else(Vec::new, |query| {
             axis_labels(self.range, query, &self.buckets, X_TICK_COUNT)
         })
     }
 
     pub(crate) fn copy_available(&self) -> bool {
-        !self.data_loading && !self.buckets.is_empty()
+        !self.data_loading
+            && !self.data_error
+            && self.loaded_query.is_some()
+            && !self.buckets.is_empty()
     }
 
     pub(crate) fn copy_from_shortcut(&mut self, cx: &mut Context<Self>) {
@@ -148,10 +154,14 @@ impl HistoryView {
         self.copy_failed = false;
         let lang = self.lang;
 
-        if self.data_loading {
+        if !self.copy_available() {
             log_event(
                 "INFO",
-                "history: copy requested while the range is still loading",
+                if self.data_error {
+                    "history: copy requested while the last query failed"
+                } else {
+                    "history: copy requested without loaded data"
+                },
             );
             self.copy_failed = true;
             self.schedule_copied_reset(cx);
