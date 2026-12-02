@@ -1,6 +1,7 @@
 //! Pure history-chart ranges, buckets, and axis logic.
 
-use chrono::{DateTime, FixedOffset, Local};
+use jiff::tz::{Offset, TimeZone};
+use jiff::{Timestamp, ZonedDateTime};
 
 use crate::i18n::{t, Language};
 use crate::store::{floor_to_grid, Bucket, Store};
@@ -249,8 +250,8 @@ where
 }
 
 pub fn local_offset_at(ts: i64) -> i64 {
-    DateTime::from_timestamp(ts, 0)
-        .map(|dt| dt.with_timezone(&Local).offset().local_minus_utc() as i64)
+    Timestamp::from_second(ts)
+        .map(|ts| i64::from(TimeZone::system().to_offset(ts).seconds()))
         .unwrap_or(0)
 }
 
@@ -273,38 +274,40 @@ pub fn query_buckets(store: &Store, query: VisibleQuery) -> Result<Vec<Bucket>, 
         .map_err(|e| e.to_string())
 }
 
-fn fixed_datetime(ts: i64, offset_secs: i64) -> Option<DateTime<FixedOffset>> {
-    let offset = FixedOffset::east_opt(offset_secs as i32)?;
-    DateTime::from_timestamp(ts, 0).map(|dt| dt.with_timezone(&offset))
+fn fixed_datetime(ts: i64, offset_secs: i64) -> Option<ZonedDateTime> {
+    let offset = Offset::from_seconds(offset_secs as i32).ok()?;
+    Timestamp::from_second(ts)
+        .ok()
+        .map(|ts| ts.to_zoned_datetime(offset.to_time_zone()))
 }
 
 fn fmt_time_at(ts: i64, offset: i64) -> String {
     fixed_datetime(ts, offset)
-        .map(|dt| dt.format("%H:%M").to_string())
+        .map(|dt| dt.strftime("%H:%M").to_string())
         .unwrap_or_default()
 }
 
 fn fmt_date_at(ts: i64, offset: i64) -> String {
     fixed_datetime(ts, offset)
-        .map(|dt| dt.format("%m-%d").to_string())
+        .map(|dt| dt.strftime("%m-%d").to_string())
         .unwrap_or_default()
 }
 
 fn fmt_date_time_at(ts: i64, offset: i64) -> String {
     fixed_datetime(ts, offset)
-        .map(|dt| dt.format("%m-%d %H:%M").to_string())
+        .map(|dt| dt.strftime("%m-%d %H:%M").to_string())
         .unwrap_or_default()
 }
 
 fn day_of_at(ts: i64, offset: i64) -> String {
     fixed_datetime(ts, offset)
-        .map(|dt| dt.format("%Y-%m-%d").to_string())
+        .map(|dt| dt.strftime("%Y-%m-%d").to_string())
         .unwrap_or_default()
 }
 
 fn format_ts_full_at(ts: i64, offset: i64) -> String {
     fixed_datetime(ts, offset)
-        .map(|dt| dt.format("%Y-%m-%d %H:%M:%S").to_string())
+        .map(|dt| dt.strftime("%Y-%m-%d %H:%M:%S").to_string())
         .unwrap_or_default()
 }
 

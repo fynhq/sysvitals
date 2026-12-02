@@ -145,12 +145,15 @@ fn parse_log_name(name: &str) -> Option<String> {
 }
 
 fn date_to_days(date: &str) -> Option<i64> {
-    let year: i32 = date.get(0..4)?.parse().ok()?;
-    let month: u32 = date.get(5..7)?.parse().ok()?;
-    let day: u32 = date.get(8..10)?.parse().ok()?;
-    let parsed = chrono::NaiveDate::from_ymd_opt(year, month, day)?;
-    let epoch = chrono::NaiveDate::from_ymd_opt(1970, 1, 1)?;
-    Some((parsed - epoch).num_days())
+    let year: i16 = date.get(0..4)?.parse().ok()?;
+    let month: i8 = date.get(5..7)?.parse().ok()?;
+    let day: i8 = date.get(8..10)?.parse().ok()?;
+    let parsed = jiff::civil::Date::new(year, month, day).ok()?;
+    let epoch = jiff::civil::Date::new(1970, 1, 1).ok()?;
+    parsed
+        .since(epoch)
+        .ok()
+        .map(|span| i64::from(span.get_days()))
 }
 
 #[cfg(test)]

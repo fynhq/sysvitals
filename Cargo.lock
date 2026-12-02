@@ -6249,8 +6249,8 @@ name = "sysvitals-core"
 version = "0.5.3"
 dependencies = [
  "anyhow",
- "chrono",
  "directories",
+ "jiff",
  "rusqlite",
  "serde",
  "sysinfo 0.40.5",
@@ -6276,7 +6276,7 @@ dependencies = [
 name = "sysvitals-support"
 version = "0.5.3"
 dependencies = [
- "chrono",
+ "jiff",
  "libc",
  "sysvitals-build",
  "sysvitals-core",
