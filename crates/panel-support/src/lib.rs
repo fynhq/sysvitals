@@ -56,7 +56,7 @@ pub fn trim_working_set() {}
 pub async fn set_gpu_windowed(cx: &mut AsyncApp, windowed: bool) -> bool {
     let current = cx.update(|app| app.graphical_environment().is_some());
     if current == windowed {
-        return current;
+        return true;
     }
     let request = if windowed {
         gpui_kit::WindowingRequest::Windowed(gpui_kit::GraphicalEnvironment::detect())
@@ -64,7 +64,7 @@ pub async fn set_gpu_windowed(cx: &mut AsyncApp, windowed: bool) -> bool {
         gpui_kit::WindowingRequest::Headless
     };
     match cx.update(|app| app.request_windowing(request)).await {
-        Ok(()) => windowed,
+        Ok(()) => true,
         Err(error) => {
             log_event(
                 "WARN",
@@ -73,7 +73,7 @@ pub async fn set_gpu_windowed(cx: &mut AsyncApp, windowed: bool) -> bool {
                     if windowed { "attaching" } else { "releasing" }
                 ),
             );
-            current
+            false
         }
     }
 }
