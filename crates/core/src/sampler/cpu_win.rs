@@ -32,7 +32,8 @@ pub(crate) struct CpuCounter {
 
 impl CpuCounter {
     pub(crate) fn new() -> Option<Self> {
-        let time_based = os_build().is_some_and(task_manager_is_time_based);
+        let build = os_build()?;
+        let time_based = task_manager_is_time_based(build);
         let path = if time_based {
             w!("\\Processor Information(_Total)\\% Processor Time")
         } else {
