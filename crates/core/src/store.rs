@@ -335,6 +335,8 @@ impl Store {
         bucket: i64,
         offset_secs: i64,
     ) -> anyhow::Result<Vec<Bucket>> {
+        // Rollup rows are whole-minute records; include the minute containing a non-aligned start.
+        let from = from.div_euclid(60) * 60;
         self.query_buckets(
             &format!(
                 "SELECT {BUCKET_START_SQL} AS b,
@@ -801,6 +803,20 @@ mod tests {
             let routed = s.buckets_offset(base, base + 3598, bucket, 0).unwrap();
             assert_eq!(routed, rolled);
         }
+    }
+
+    #[test]
+    fn rollup_keeps_the_minute_that_contains_a_non_aligned_start() {
+        let s = Store::in_memory().unwrap();
+        let base = 1_700_000_040i64;
+        s.insert(base + 10, 10.0, 20.0).unwrap();
+        s.insert(base + 70, 30.0, 40.0).unwrap();
+        let buckets = s.buckets_offset(base + 30, base + 70, 60, 0).unwrap();
+        assert_eq!(buckets.len(), 2);
+        assert_eq!(buckets[0].ts, base);
+        assert!((buckets[0].cpu - 10.0).abs() < 1e-9);
+        assert_eq!(buckets[1].ts, base + 60);
+        assert!((buckets[1].cpu - 30.0).abs() < 1e-9);
     }
 
     #[test]
