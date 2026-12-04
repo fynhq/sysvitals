@@ -627,6 +627,7 @@ mod tests {
         }
     }
 
+    #[cfg(debug_assertions)]
     #[test]
     #[should_panic(expected = "off the bucket grid")]
     fn points_reject_a_query_start_off_the_bucket_grid() {

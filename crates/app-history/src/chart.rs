@@ -46,8 +46,8 @@ pub(crate) fn transparent_color() -> Hsla {
     hsla(0.0, 0.0, 0.0, 0.0)
 }
 
-/// Alignment the painter gives an axis label: the first pins to the plot edge,
-/// the last to its right edge, the rest are centred.
+// Alignment the painter gives an axis label: the first pins to the plot edge,
+// the last to its right edge, the rest are centred.
 pub(crate) fn axis_label_align(index: usize, count: usize) -> TextAlign {
     if index == 0 {
         TextAlign::Left
@@ -58,7 +58,7 @@ pub(crate) fn axis_label_align(index: usize, count: usize) -> TextAlign {
     }
 }
 
-/// The horizontal span a label covers when the painter draws it at `anchor`.
+// The horizontal span a label covers when the painter draws it at `anchor`.
 pub(crate) fn axis_label_box(anchor: f32, width: f32, align: TextAlign) -> (f32, f32) {
     match align {
         TextAlign::Right => (anchor - width, anchor),
@@ -67,11 +67,11 @@ pub(crate) fn axis_label_box(anchor: f32, width: f32, align: TextAlign) -> (f32,
     }
 }
 
-/// Keeps the labels that fit side by side: one is dropped when its box would
-/// come closer than `gap` to the previously kept box. Flooring can place two
-/// ticks almost on top of each other (a start trimmed off the label grid), so
-/// neighbours must be checked against their measured widths. Labels are dropped
-/// rather than nudged because each one names one specific time.
+// Keeps the labels that fit side by side: one is dropped when its box would
+// come closer than `gap` to the previously kept box. Flooring can place two
+// ticks almost on top of each other (a start trimmed off the label grid), so
+// neighbours must be checked against their measured widths. Labels are dropped
+// rather than nudged because each one names one specific time.
 pub(crate) fn fit_axis_labels(anchors: &[f32], widths: &[f32], gap: f32) -> Vec<bool> {
     debug_assert_eq!(anchors.len(), widths.len(), "one width per label");
     let mut kept = Vec::with_capacity(anchors.len());

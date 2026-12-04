@@ -80,10 +80,9 @@ jobs:
         run: cargo test --locked
 
   # ---------------------------------------------------------------------------
-  # Dependency advisory gate. Every dependency is `=`-exact-pinned, so a
-  # published advisory would otherwise never surface. The job is deliberately
-  # not in any `needs:` list and is not a required check: a new advisory must
-  # not be able to block a release, it is reported for a human to triage.
+  # Platform compile and headless-test gate. The Linux quality job cannot
+  # compile windows/objc2/GPUI code, so each platform runner lints, tests and
+  # cross-checks its own crates here. Release jobs depend on this job.
   # ---------------------------------------------------------------------------
   platform-check:
     name: Platform check (${{ matrix.os }})
@@ -126,8 +125,8 @@ jobs:
             --message-format=json -- -D warnings 2>&1 | tee clippy.json
       # Native unit tests for the platform crates. They must not create a
       # GPUI application or a window: the runners have no interactive desktop,
-      # so only the pure helpers, placement math and shared-memory state
-      # machine are exercised here. Real-window behavior stays in ACCEPTANCE.
+      # so only the pure helpers, placement math and child-policy decisions are
+      # exercised here. Real-window behavior stays in ACCEPTANCE.
       - name: Test platform crates
         run: cargo test --locked ${{ matrix.packages }}
       - name: Type-check the cross architecture
