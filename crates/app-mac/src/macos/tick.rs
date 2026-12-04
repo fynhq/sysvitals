@@ -29,6 +29,7 @@ pub(crate) fn tick() {
     reload_config_if_changed();
     reschedule_if_interval_changed();
     reap_children();
+    watch_children();
 
     let cfg = CONFIG.with(|c| c.borrow().clone());
     let now = SystemTime::now()

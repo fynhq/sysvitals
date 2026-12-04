@@ -23,8 +23,9 @@ use sysvitals_core::{t, Anchor, Config, Language, Theme};
 use sysvitals_panel::{
     acquire_instance_lock, anchor_arg, anchor_monitor_arg, anchor_visible_bounds, backdrop_for,
     detect_material, layout_rect, log_event, observe_system_appearance, parent_pid_arg,
-    spawn_accent_watch, take_panel_request, window_display_id, InstanceLock, PanelAction,
-    PanelSurface, CONTROL_RADIUS, PANEL_REQUEST_MAX_AGE_MS, PANEL_REQUEST_POLL_MS, PANEL_SETTINGS,
+    ready_file_arg, spawn_accent_watch, take_panel_request, window_display_id, InstanceLock,
+    PanelAction, PanelSurface, CONTROL_RADIUS, PANEL_REQUEST_MAX_AGE_MS, PANEL_REQUEST_POLL_MS,
+    PANEL_SETTINGS,
 };
 #[cfg(windows)]
 use sysvitals_panel::{preplace_hidden_window, taskbar_al, window_hwnd, window_is_visible};
@@ -54,6 +55,18 @@ thread_local! {
     // A window handle's root view is Root<SettingsView>, so keep the typed view for save-before-move.
     static OPEN_SETTINGS_VIEW: std::cell::RefCell<Option<WeakEntity<SettingsView>>> =
         const { std::cell::RefCell::new(None) };
+}
+
+fn write_ready_marker(path: Option<&std::path::Path>) {
+    let Some(path) = path else {
+        return;
+    };
+    if let Err(error) = std::fs::write(path, std::process::id().to_string()) {
+        log_event(
+            "WARN",
+            &format!("settings: ready marker write failed: {error}"),
+        );
+    }
 }
 
 pub fn run() {
@@ -98,6 +111,8 @@ pub fn run() {
     sysvitals_panel::set_per_monitor_dpi_aware();
 
     // Settings is one-shot on both platforms: it exists only while its window is open.
+    let ready_file = ready_file_arg();
+    let ready_file_for_exit = ready_file.clone();
     let app =
         sysvitals_panel::build_panel_app(cfg!(target_os = "macos"), QuitMode::LastWindowClosed);
 
@@ -125,8 +140,12 @@ pub fn run() {
             cx.quit();
             return;
         }
+        write_ready_marker(ready_file.as_deref());
         start_request_loop(cx);
     });
+    if let Some(path) = ready_file_for_exit {
+        let _ = std::fs::remove_file(path);
+    }
     log_event("INFO", "settings: exited");
 }
 
