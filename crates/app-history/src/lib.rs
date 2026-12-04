@@ -1,8 +1,6 @@
 //! History popup: warm GPUI host on Windows, one-shot popup on macOS, entered from SysVitalsPanel.
 
-use std::sync::atomic::AtomicU64;
-#[cfg(not(target_os = "macos"))]
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
