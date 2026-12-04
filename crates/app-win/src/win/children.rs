@@ -401,7 +401,6 @@ fn panel_request(hwnd: HWND, panel: &str, action: PanelAction) -> Result<(), Str
 }
 
 pub(crate) fn prewarm_history() {
-    clear_panel_request(PANEL_SETTINGS);
     clear_panel_request(PANEL_HISTORY);
     let args = format!("--history --parent-pid {} --prewarm", unsafe {
         GetCurrentProcessId()
