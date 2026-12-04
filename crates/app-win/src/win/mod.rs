@@ -165,3 +165,9 @@ thread_local! {
         const { std::cell::Cell::new(None) };
     static VD_MANAGER: RefCell<Option<IVirtualDesktopManager>> = const { RefCell::new(None) };
 }
+
+pub(crate) fn shutdown_history_writer() {
+    HISTORY_WRITER.with(|slot| {
+        let _ = slot.borrow_mut().shutdown(Duration::from_secs(2));
+    });
+}

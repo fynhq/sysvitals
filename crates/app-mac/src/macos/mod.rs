@@ -238,6 +238,14 @@ thread_local! {
     static FIRST_FRAME_LOGGED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
+pub(crate) fn shutdown_history_writer() {
+    HISTORY_WRITER.with(|slot| {
+        let _ = slot
+            .borrow_mut()
+            .shutdown(std::time::Duration::from_secs(2));
+    });
+}
+
 #[derive(Clone, Copy)]
 struct CocoaRect {
     x: f64,
@@ -368,6 +376,7 @@ define_class!(
         #[unsafe(method(applicationWillTerminate:))]
         fn application_will_terminate(&self, _notification: &NSNotification) {
             close_children();
+            shutdown_history_writer();
             log_event("INFO", "application terminating; child panels closed");
         }
     }

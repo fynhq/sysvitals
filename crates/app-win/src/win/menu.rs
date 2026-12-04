@@ -128,6 +128,7 @@ pub(crate) fn begin_quit() {
 
 pub(crate) unsafe fn shutdown_and_quit() {
     begin_quit();
+    shutdown_history_writer();
     let hwnds: Vec<HWND> = OVERLAYS.with(|slot| slot.borrow().iter().map(|o| o.hwnd).collect());
     for hwnd in hwnds {
         let _ = DestroyWindow(hwnd);

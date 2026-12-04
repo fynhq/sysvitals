@@ -22,6 +22,10 @@ const QUEUE_CAPACITY: usize = 300;
 
 const DROP_LOG_INTERVAL: Duration = Duration::from_secs(60);
 
+// A wall-clock jump beyond the raw retention window is not a normal sampling gap; letting it
+// reach Store would make the jumped sample the prune reference and delete the old history.
+const MAX_FORWARD_SAMPLE_GAP_SECS: i64 = RAW_RETENTION_SECS;
+
 pub type LogFn = Arc<dyn Fn(&str, &str) + Send + Sync + 'static>;
 
 enum RecordOutcome {
@@ -39,7 +43,9 @@ struct HistorySample {
 }
 
 pub struct HistoryWriter {
-    tx: SyncSender<HistorySample>,
+    tx: Option<SyncSender<HistorySample>>,
+    done: Receiver<()>,
+    handle: Option<thread::JoinHandle<()>>,
 }
 
 impl HistoryWriter {
@@ -55,15 +61,23 @@ impl HistoryWriter {
 
     fn spawn_at_with_capacity(log: LogFn, path: PathBuf, capacity: usize) -> std::io::Result<Self> {
         let (tx, rx) = mpsc::sync_channel(capacity);
-        thread::Builder::new()
+        let (done_tx, done) = mpsc::sync_channel(1);
+        let handle = thread::Builder::new()
             .name("sysvitals-history".to_string())
-            .spawn(move || run(rx, log, path))?;
-        Ok(Self { tx })
+            .spawn(move || run(rx, log, path, done_tx))?;
+        Ok(Self {
+            tx: Some(tx),
+            done,
+            handle: Some(handle),
+        })
     }
 
     fn try_record(&self, ts: i64, cpu: f64, mem: f64, retention_days: u32) -> RecordOutcome {
+        let Some(tx) = self.tx.as_ref() else {
+            return RecordOutcome::Closed;
+        };
         try_send_sample(
-            &self.tx,
+            tx,
             HistorySample {
                 ts,
                 cpu,
@@ -71,6 +85,21 @@ impl HistoryWriter {
                 retention_days,
             },
         )
+    }
+
+    fn shutdown(&mut self, timeout: Duration) -> bool {
+        let Some(tx) = self.tx.take() else {
+            return true;
+        };
+        drop(tx);
+        match self.done.recv_timeout(timeout) {
+            Ok(()) | Err(mpsc::RecvTimeoutError::Disconnected) => {}
+            Err(mpsc::RecvTimeoutError::Timeout) => return false,
+        }
+        if let Some(handle) = self.handle.take() {
+            let _ = handle.join();
+        }
+        true
     }
 
     pub fn record(&self, ts: i64, cpu: f64, mem: f64, retention_days: u32) -> bool {
@@ -120,6 +149,25 @@ impl HistoryWriterSlot {
 
     pub fn set_log(&mut self, log: LogFn) {
         self.log = Some(log);
+    }
+
+    pub fn shutdown(&mut self, timeout: Duration) -> bool {
+        let Some(mut writer) = self.writer.take() else {
+            return true;
+        };
+        let drained = writer.shutdown(timeout);
+        if !drained {
+            if let Some(log) = self.log.as_ref() {
+                log(
+                    "WARN",
+                    &format!(
+                        "history writer did not drain within {}ms; exiting without waiting",
+                        timeout.as_millis()
+                    ),
+                );
+            }
+        }
+        drained
     }
 
     pub fn record(&mut self, ts: i64, cpu: f64, mem: f64, retention_days: u32) -> bool {
@@ -351,7 +399,7 @@ fn note_write_failure(
     }
 }
 
-fn run(rx: Receiver<HistorySample>, log: LogFn, path: PathBuf) {
+fn run(rx: Receiver<HistorySample>, log: LogFn, path: PathBuf, done: SyncSender<()>) {
     let mut store: Option<Store> = None;
     let mut tick: u32 = 0;
     let mut write_failures: u32 = 0;
@@ -359,8 +407,29 @@ fn run(rx: Receiver<HistorySample>, log: LogFn, path: PathBuf) {
     let mut open_error_logged = false;
     let mut retry_at: Option<Instant> = None;
     let mut quarantine_next = false;
+    let mut last_accepted_ts: Option<i64> = None;
+    let mut clock_skew_logged = false;
 
     for msg in rx {
+        if last_accepted_ts
+            .is_some_and(|last| msg.ts > last.saturating_add(MAX_FORWARD_SAMPLE_GAP_SECS))
+        {
+            if !clock_skew_logged {
+                clock_skew_logged = true;
+                log(
+                    "WARN",
+                    &format!(
+                        "history sample skipped: wall clock {} is more than {}s ahead; history pauses until the clock returns",
+                        msg.ts, MAX_FORWARD_SAMPLE_GAP_SECS
+                    ),
+                );
+            }
+            continue;
+        }
+        clock_skew_logged = false;
+        // Keep the high-water mark: a backward clock step must not turn its later correction into
+        // a forward jump that pauses history for the rest of the process.
+        last_accepted_ts = Some(last_accepted_ts.map_or(msg.ts, |last| last.max(msg.ts)));
         tick = tick.wrapping_add(1);
 
         let now = Instant::now();
@@ -447,6 +516,7 @@ fn run(rx: Receiver<HistorySample>, log: LogFn, path: PathBuf) {
             }
         }
     }
+    let _ = done.send(());
 }
 
 #[cfg(test)]
@@ -506,8 +576,13 @@ mod tests {
         })
         .unwrap();
         let (log, logs) = capture_log();
+        let (_done_tx, done) = mpsc::sync_channel(1);
         let mut slot = HistoryWriterSlot {
-            writer: Some(HistoryWriter { tx }),
+            writer: Some(HistoryWriter {
+                tx: Some(tx),
+                done,
+                handle: None,
+            }),
             failed_at: None,
             log: Some(log),
             dropped_since_log: 0,
@@ -578,44 +653,44 @@ mod tests {
     }
 
     #[test]
-    fn a_forward_clock_jump_is_logged_and_never_drops_the_store() {
+    fn a_forward_clock_jump_is_skipped_before_it_reaches_the_store() {
         let dir = temp_history_path("skew");
         fs::create_dir_all(&dir).unwrap();
         let path = dir.join("history.db");
         let (log_for_test, logs) = capture_log();
-        let writer =
+        let mut writer =
             HistoryWriter::spawn_at_with_capacity(log_for_test, path.clone(), 1_000).unwrap();
-        let base = 1_700_000_000i64;
+        let base = 1_700_000_040i64;
         let jumped = base + 400 * 86_400;
-        for tick in 1..=900u32 {
-            // The jumped ticks carry no readable CPU, so they never reach the store and the
-            // newest stored minute stays pre-jump for every prune round.
-            let (ts, cpu) = if tick.is_multiple_of(300) {
-                (jumped, f64::NAN)
-            } else {
-                (base, 10.0)
-            };
-            assert!(writer.record(ts, cpu, 20.0, 30));
-        }
+        assert!(writer.record(base, 10.0, 20.0, 30));
+        assert!(
+            writer.record(jumped, 11.0, 21.0, 30),
+            "the sample is accepted into the channel and rejected by the worker"
+        );
+        assert!(
+            writer.record(base + 2, 12.0, 22.0, 30),
+            "a normal sample after the rejected jump must resume history"
+        );
 
-        let deadline = Instant::now() + Duration::from_secs(15);
+        let deadline = Instant::now() + Duration::from_secs(5);
         loop {
             let skipped = logs
                 .lock()
                 .unwrap()
                 .iter()
-                .filter(|line| line.contains("prune skipped"))
+                .filter(|line| line.contains("history sample skipped"))
                 .count();
-            if skipped >= 3 {
+            if skipped == 1 {
                 break;
             }
             assert!(
                 Instant::now() < deadline,
-                "only {skipped} skew warnings; logs={logs:?}"
+                "the forward jump was not logged; logs={logs:?}"
             );
             std::thread::sleep(Duration::from_millis(20));
         }
 
+        assert!(writer.shutdown(Duration::from_secs(5)));
         let logged = logs.lock().unwrap();
         assert!(
             !logged
@@ -631,10 +706,76 @@ mod tests {
 
         let reader = Store::open_read_only(&path).unwrap();
         let buckets = reader.buckets_offset(base - 60, base + 60, 60, 0).unwrap();
-        assert_eq!(buckets.len(), 1, "the jumped clock must not delete history");
-        assert!((buckets[0].cpu - 10.0).abs() < 1e-9);
+        assert_eq!(
+            buckets.len(),
+            1,
+            "the jumped clock must not delete or store history"
+        );
+        assert!(
+            (buckets[0].cpu - 11.0).abs() < 1e-9,
+            "only the pre- and post-jump normal samples belong to the minute"
+        );
 
-        drop(writer);
+        drop(reader);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_backward_clock_step_does_not_pause_its_later_correction() {
+        let dir = temp_history_path("backward-skew");
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("history.db");
+        let (log_for_test, logs) = capture_log();
+        let mut writer =
+            HistoryWriter::spawn_at_with_capacity(log_for_test, path.clone(), 1_000).unwrap();
+        let base = 1_700_000_040i64;
+        assert!(writer.record(base, 10.0, 20.0, 30));
+        assert!(writer.record(base - 400 * 86_400, 5.0, 10.0, 30));
+        assert!(writer.record(base + 2, 12.0, 22.0, 30));
+        assert!(writer.shutdown(Duration::from_secs(5)));
+        assert!(
+            !logs
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|line| line.contains("history sample skipped")),
+            "a backward step and its correction are not a forward jump"
+        );
+        let reader = Store::open_read_only(&path).unwrap();
+        let buckets = reader.buckets_offset(base - 60, base + 60, 60, 0).unwrap();
+        assert_eq!(buckets.len(), 1);
+        assert!((buckets[0].cpu - 11.0).abs() < 1e-9);
+        drop(reader);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn shutdown_drains_queued_samples_before_the_worker_exits() {
+        let dir = temp_history_path("shutdown-drain");
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("history.db");
+        let (log_for_test, logs) = capture_log();
+        let mut writer =
+            HistoryWriter::spawn_at_with_capacity(log_for_test, path.clone(), 1_000).unwrap();
+        let base = 1_700_000_040i64;
+        for offset in 0..100i64 {
+            assert!(writer.record(base + offset, 10.0, 20.0, 30));
+        }
+        assert!(
+            writer.shutdown(Duration::from_secs(5)),
+            "shutdown must wait for the queued samples"
+        );
+        let reader = Store::open_read_only(&path).unwrap();
+        let buckets = reader.buckets_offset(base, base + 99, 1, 0).unwrap();
+        assert_eq!(buckets.len(), 100, "every queued sample must be persisted");
+        assert!(
+            !logs
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|line| line.contains("did not drain")),
+            "a normal shutdown must not report a timeout"
+        );
         drop(reader);
         let _ = fs::remove_dir_all(&dir);
     }
@@ -746,7 +887,7 @@ mod tests {
         fs::write(&path, b"not a database").unwrap();
         let (log_for_test, logs) = capture_log();
 
-        let writer = HistoryWriter::spawn_at(log_for_test, path.clone()).unwrap();
+        let mut writer = HistoryWriter::spawn_at(log_for_test, path.clone()).unwrap();
         assert!(writer.record(1_700_000_000, 10.0, 20.0, 30));
 
         let deadline = Instant::now() + Duration::from_secs(5);
@@ -782,7 +923,7 @@ mod tests {
             std::thread::sleep(Duration::from_millis(20));
         }
 
-        drop(writer);
+        assert!(writer.shutdown(Duration::from_secs(5)));
         let _ = fs::remove_dir_all(&dir);
     }
 }
