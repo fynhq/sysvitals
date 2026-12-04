@@ -1,6 +1,8 @@
 //! History popup: warm GPUI host on Windows, one-shot popup on macOS, entered from SysVitalsPanel.
 
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::AtomicU64;
+#[cfg(not(target_os = "macos"))]
+use std::sync::atomic::Ordering;
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -36,6 +38,14 @@ static START: OnceLock<Instant> = OnceLock::new();
 static OPEN_STARTED: Mutex<Option<Instant>> = Mutex::new(None);
 
 static WINDOW_CREATED_MS: AtomicU64 = AtomicU64::new(0);
+
+#[cfg(not(target_os = "macos"))]
+static REOPEN_GEN: AtomicU64 = AtomicU64::new(0);
+
+#[cfg(not(target_os = "macos"))]
+fn reopen_is_current(generation: u64, current: u64, has_window: bool) -> bool {
+    generation == current && !has_window
+}
 
 // A resident host keeps the DirectX device and VSync thread warm; release them only after a long
 // windowless spell so ordinary reopen stays fast while idle memory drops.
@@ -365,6 +375,8 @@ fn apply_history_request(
     monitor: Option<DisplayId>,
     ready_file: Option<&std::path::Path>,
 ) -> Result<(), String> {
+    #[cfg(not(target_os = "macos"))]
+    let generation = REOPEN_GEN.fetch_add(1, Ordering::SeqCst).wrapping_add(1);
     let existing = cx.windows().first().copied();
     if let Some(handle) = existing {
         let existing_display = handle
@@ -423,6 +435,10 @@ fn apply_history_request(
                     .timer(Duration::from_millis(50))
                     .await;
                 cx.update(|app| {
+                    let current = REOPEN_GEN.load(Ordering::SeqCst);
+                    if !reopen_is_current(generation, current, !app.windows().is_empty()) {
+                        return;
+                    }
                     if open_history(app, anchor, monitor, None).is_none() {
                         log_event("WARN", "history: reopen on the requested display failed");
                     }
@@ -440,8 +456,18 @@ fn apply_history_request(
 
 #[cfg(test)]
 mod tests {
+    #[cfg(not(target_os = "macos"))]
+    use super::reopen_is_current;
     use super::{gpu_release_due, GPU_IDLE_RELEASE};
     use std::time::Duration;
+
+    #[cfg(not(target_os = "macos"))]
+    #[test]
+    fn a_reopen_is_cancelled_by_a_newer_request_or_an_existing_window() {
+        assert!(reopen_is_current(7, 7, false));
+        assert!(!reopen_is_current(6, 7, false));
+        assert!(!reopen_is_current(7, 7, true));
+    }
 
     #[test]
     fn gpu_release_waits_for_the_full_idle_spell() {
