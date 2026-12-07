@@ -15,9 +15,9 @@ pub const ALLOWED_INTERVAL_MS: [u64; 3] = [1000, 2000, 3000];
 
 pub const DEFAULT_INTERVAL_MS: u64 = 2000;
 
-pub const ALLOWED_ITEM_SPACING_PX: [u32; 4] = [4, 8, 16, 32];
+pub const ALLOWED_ITEM_SPACING_PX: [u32; 5] = [2, 4, 8, 16, 32];
 
-pub const DEFAULT_ITEM_SPACING_PX: u32 = 8;
+pub const DEFAULT_ITEM_SPACING_PX: u32 = 4;
 
 pub const ALLOWED_LEFT_MARGIN_PX: [u32; 6] = [8, 16, 32, 64, 128, 256];
 
@@ -750,7 +750,7 @@ mod tests {
         let mut low = Config::default();
         low.display.item_spacing = 1;
         let issues = low.sanitize();
-        assert_eq!(low.display.item_spacing, 4);
+        assert_eq!(low.display.item_spacing, 2);
         assert!(issues.iter().any(|i| i.field == "display.item_spacing"));
 
         let mut mid = Config::default();
@@ -763,10 +763,10 @@ mod tests {
         above.sanitize();
         assert_eq!(above.display.item_spacing, 32);
 
-        let mut legacy = Config::default();
-        legacy.display.item_spacing = 2;
-        legacy.sanitize();
-        assert_eq!(legacy.display.item_spacing, 4);
+        let mut tie = Config::default();
+        tie.display.item_spacing = 12;
+        tie.sanitize();
+        assert_eq!(tie.display.item_spacing, 8);
     }
 
     #[test]
