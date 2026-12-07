@@ -651,8 +651,20 @@ jobs:
           mkdir -p "$dmg_root/.background"
           cp -R "$app" "$dmg_root/"
           ln -s /Applications "$dmg_root/Applications"
-          cp crates/app-mac/assets/dmg-background.png \
-            "$dmg_root/.background/background.png"
+          # Finder draws a dmg background at its natural point size (pixels
+          # x 72 / DPI) and never rescales it. The 2x artwork must carry a
+          # 144 DPI pHYs chunk, otherwise it renders at 1200x784 points
+          # inside the 600x420 window and only the top-left corner shows.
+          bg_png="crates/app-mac/assets/dmg-background.png"
+          bg_w=$(sips -g pixelWidth "$bg_png" | awk '/pixelWidth/ {print $2}')
+          bg_h=$(sips -g pixelHeight "$bg_png" | awk '/pixelHeight/ {print $2}')
+          bg_dpi=$(sips -g dpiWidth "$bg_png" | awk '/dpiWidth/ {print $2}')
+          if [ "$bg_w" != "1200" ] || [ "$bg_h" != "784" ] \
+            || ! awk -v d="$bg_dpi" 'BEGIN { exit !(d >= 143.5 && d <= 144.5) }'; then
+            echo "dmg background must be 1200x784 at 144 DPI (got ${bg_w}x${bg_h} @ ${bg_dpi} DPI)" >&2
+            exit 1
+          fi
+          cp "$bg_png" "$dmg_root/.background/background.png"
           # Build a read-write image first so Finder can persist the window
           # layout (bounds, icon size/positions, background) into .DS_Store.
           # The system Finder window follows the host theme and cannot be
