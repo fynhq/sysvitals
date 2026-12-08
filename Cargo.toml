@@ -74,7 +74,7 @@ gpui-kit = { version = "=0.12.0", default-features = false, features = ["gpui-pr
 # Local-time formatting for history chart labels, clipboard rows and log
 # timestamps. Default features keep the system time zone plus the embedded
 # zoneinfo used on platforms without one (Windows).
-jiff = "=1.0.2"
+jiff = "=1.1.0"
 
 # Profiles: GPUI-heavy stacks run poorly in a pure debug build, and the
 # sampler must stay cheap. Keep dev optimized enough to be representative.
