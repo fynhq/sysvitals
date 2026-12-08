@@ -6,7 +6,7 @@ pub(crate) async fn open_history_window(
     cx: &mut AsyncApp,
     anchor: Option<AnchorRect>,
     monitor: Option<DisplayId>,
-) -> Option<(AnyWindowHandle, Option<Size<Pixels>>)> {
+) -> Option<(AnyWindowHandle, Option<gpui_kit::Size<Pixels>>)> {
     let opened = cx.update(|cx| {
         let cfg = match config_path() {
             Ok(path) => match Config::load(&path) {

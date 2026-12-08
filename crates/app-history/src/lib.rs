@@ -212,7 +212,7 @@ fn spawn_history_activation(
     cx: &mut App,
     window_handle: AnyWindowHandle,
     monitor: Option<DisplayId>,
-    fixed_size: Option<Size<Pixels>>,
+    fixed_size: Option<gpui_kit::Size<Pixels>>,
 ) {
     let hwnd = window_handle
         .update(cx, |_, window, _| window_hwnd(&*window))
