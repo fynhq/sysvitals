@@ -145,7 +145,7 @@ pub fn run() {
                 return;
             }
             write_ready_marker(ready_file.as_deref());
-            cx.update(|app| start_request_loop(app));
+            cx.update(start_request_loop);
         })
         .detach();
     });
@@ -161,7 +161,7 @@ async fn open_settings_window(
     monitor: Option<DisplayId>,
     request_started: Instant,
 ) -> Option<AnyWindowHandle> {
-    let opened = cx.update(|cx| {
+    let (opened, initial_size) = cx.update(|cx| {
         let loaded = load_config_with_backup();
         let cfg = loaded.config;
         let save_enabled = loaded.save_enabled;
@@ -219,9 +219,10 @@ async fn open_settings_window(
         #[cfg(target_os = "macos")]
         set_macos_activation_policy(objc2_app_kit::NSApplicationActivationPolicy::Regular);
 
-        gpui_kit::open_window(window_options, cx, move |window, cx| {
+        let opened = gpui_kit::open_window(window_options, cx, move |window, cx| {
             cx.new(|cx| SettingsView::new(cfg, save_enabled, load_notice, window, cx, initial_size))
-        })
+        });
+        (opened, initial_size)
     });
     let (window_handle, view) = match opened.await {
         Ok(opened) => opened,
