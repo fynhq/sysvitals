@@ -136,12 +136,18 @@ pub fn run() {
 
         let anchor = anchor_arg();
         let monitor = anchor_monitor_arg().map(DisplayId::new);
-        if open_settings_window(cx, anchor, monitor, Instant::now()).is_none() {
-            cx.quit();
-            return;
-        }
-        write_ready_marker(ready_file.as_deref());
-        start_request_loop(cx);
+        cx.spawn(async move |cx| {
+            if open_settings_window(cx, anchor, monitor, Instant::now())
+                .await
+                .is_none()
+            {
+                cx.update(|app| app.quit());
+                return;
+            }
+            write_ready_marker(ready_file.as_deref());
+            cx.update(|app| start_request_loop(app));
+        })
+        .detach();
     });
     if let Some(path) = ready_file_for_exit {
         let _ = std::fs::remove_file(path);
@@ -149,206 +155,214 @@ pub fn run() {
     log_event("INFO", "settings: exited");
 }
 
-fn open_settings_window(
-    cx: &mut App,
+async fn open_settings_window(
+    cx: &mut AsyncApp,
     anchor: Option<AnchorRect>,
     monitor: Option<DisplayId>,
     request_started: Instant,
 ) -> Option<AnyWindowHandle> {
-    let loaded = load_config_with_backup();
-    let cfg = loaded.config;
-    let save_enabled = loaded.save_enabled;
-    let load_notice = loaded.notice;
-    log_event(
-        "INFO",
-        &format!(
-            "settings: config loaded at {}ms",
-            request_started.elapsed().as_millis()
-        ),
-    );
+    let opened = cx.update(|cx| {
+        let loaded = load_config_with_backup();
+        let cfg = loaded.config;
+        let save_enabled = loaded.save_enabled;
+        let load_notice = loaded.notice;
+        log_event(
+            "INFO",
+            &format!(
+                "settings: config loaded at {}ms",
+                request_started.elapsed().as_millis()
+            ),
+        );
 
-    let titlebar = {
+        let titlebar = {
+            #[cfg(target_os = "macos")]
+            {
+                TitlebarOptions {
+                    title: Some(t(cfg.display.language, "settings.title").to_string().into()),
+                    appears_transparent: true,
+                    traffic_light_position: Some(point(px(9.), px(9.))),
+                }
+            }
+            #[cfg(windows)]
+            {
+                TitlebarOptions {
+                    title: Some(t(cfg.display.language, "settings.title").to_string().into()),
+                    ..TitleBar::title_bar_options()
+                }
+            }
+            #[cfg(not(any(windows, target_os = "macos")))]
+            {
+                TitlebarOptions {
+                    title: Some(t(cfg.display.language, "settings.title").to_string().into()),
+                    ..Default::default()
+                }
+            }
+        };
+
+        let window_bounds =
+            settings_window_bounds(anchor.as_ref(), monitor, size(px(400.), px(740.)), cx);
+        let initial_size = window_bounds.get_bounds().size;
+        let window_options = WindowOptions {
+            window_bounds: Some(window_bounds),
+            display_id: monitor,
+            titlebar: Some(titlebar),
+            window_background: backdrop_for(detect_material()),
+            #[cfg(windows)]
+            show: false,
+            #[cfg(windows)]
+            focus: false,
+            #[cfg(not(windows))]
+            focus: true,
+            ..Default::default()
+        };
+
         #[cfg(target_os = "macos")]
-        {
-            TitlebarOptions {
-                title: Some(t(cfg.display.language, "settings.title").to_string().into()),
-                appears_transparent: true,
-                traffic_light_position: Some(point(px(9.), px(9.))),
-            }
-        }
-        #[cfg(windows)]
-        {
-            TitlebarOptions {
-                title: Some(t(cfg.display.language, "settings.title").to_string().into()),
-                ..TitleBar::title_bar_options()
-            }
-        }
-        #[cfg(not(any(windows, target_os = "macos")))]
-        {
-            TitlebarOptions {
-                title: Some(t(cfg.display.language, "settings.title").to_string().into()),
-                ..Default::default()
-            }
-        }
-    };
+        set_macos_activation_policy(objc2_app_kit::NSApplicationActivationPolicy::Regular);
 
-    let window_bounds =
-        settings_window_bounds(anchor.as_ref(), monitor, size(px(400.), px(740.)), cx);
-    let initial_size = window_bounds.get_bounds().size;
-    let window_options = WindowOptions {
-        window_bounds: Some(window_bounds),
-        display_id: monitor,
-        titlebar: Some(titlebar),
-        window_background: backdrop_for(detect_material()),
-        #[cfg(windows)]
-        show: false,
-        #[cfg(windows)]
-        focus: false,
-        #[cfg(not(windows))]
-        focus: true,
-        ..Default::default()
-    };
-
-    #[cfg(target_os = "macos")]
-    set_macos_activation_policy(objc2_app_kit::NSApplicationActivationPolicy::Regular);
-
-    let opened = gpui_kit::open_window(window_options, cx, move |window, cx| {
-        cx.new(|cx| SettingsView::new(cfg, save_enabled, load_notice, window, cx, initial_size))
+        gpui_kit::open_window(window_options, cx, move |window, cx| {
+            cx.new(|cx| SettingsView::new(cfg, save_enabled, load_notice, window, cx, initial_size))
+        })
     });
-    let (window_handle, view) = match opened {
+    let (window_handle, view) = match opened.await {
         Ok(opened) => opened,
         Err(e) => {
             log_event("WARN", &format!("settings: open window failed: {e}"));
             return None;
         }
     };
-    OPEN_SETTINGS_VIEW.with(|slot| *slot.borrow_mut() = Some(view.downgrade()));
+    cx.update(|cx| {
+        OPEN_SETTINGS_VIEW.with(|slot| *slot.borrow_mut() = Some(view.downgrade()));
 
-    log_event(
-        "INFO",
-        &format!(
-            "settings: window built at {}ms",
-            request_started.elapsed().as_millis()
-        ),
-    );
-    sysvitals_panel::log_first_frames(window_handle, cx, "settings", request_started);
+        log_event(
+            "INFO",
+            &format!(
+                "settings: window built at {}ms",
+                request_started.elapsed().as_millis()
+            ),
+        );
+        sysvitals_panel::log_first_frames(window_handle, cx, "settings", request_started);
 
-    #[cfg(windows)]
-    {
-        let hwnd = window_handle
-            .update(cx, |_, window, _| window_hwnd(&*window))
-            .ok()
-            .flatten();
-        cx.spawn(async move |cx| {
-            if let (Some(hwnd), Some(monitor)) = (hwnd, monitor) {
-                if !preplace_hidden_window(hwnd, monitor) {
+        #[cfg(windows)]
+        {
+            let hwnd = window_handle
+                .update(cx, |_, window, _| window_hwnd(&*window))
+                .ok()
+                .flatten();
+            cx.spawn(async move |cx| {
+                if let (Some(hwnd), Some(monitor)) = (hwnd, monitor) {
+                    if !preplace_hidden_window(hwnd, monitor) {
+                        log_event(
+                            "WARN",
+                            &format!(
+                                "settings: could not pre-place the window on display 0x{:x}",
+                                u64::from(monitor)
+                            ),
+                        );
+                    }
+                }
+                // GPUI shows the window on its first frame, so polling beats a fixed retry sleep.
+                let deadline = Instant::now() + Duration::from_secs(4);
+                let mut polls = 0u32;
+                let mut activations = 0u32;
+                let mut activated = false;
+                let mut shown = false;
+                loop {
+                    polls += 1;
+                    if polls == 1 || polls.is_multiple_of(4) {
+                        activations += 1;
+                        let _ = cx.update(|app| {
+                            window_handle
+                                .update(app, |_, window, _| window.resize(initial_size))
+                                .is_ok()
+                        });
+                        activated |= cx.update(|app| {
+                            window_handle
+                                .update(app, |_, window, _| window.activate_window())
+                                .is_ok()
+                        });
+                    }
+                    let visible = hwnd.is_some_and(window_is_visible);
+                    let active = cx.update(|app| {
+                        window_handle
+                            .update(app, |_, window, _| window.is_window_active())
+                            .unwrap_or(false)
+                    });
+                    if visible || active || (hwnd.is_none() && activated) {
+                        shown = true;
+                        log_event(
+                            "INFO",
+                            &format!(
+                                "settings: window shown after hidden placement (attempt {activations}, polls {polls}, visible={visible}, active={active}, elapsed={}ms)",
+                                request_started.elapsed().as_millis()
+                            ),
+                        );
+                        break;
+                    }
+                    if Instant::now() >= deadline {
+                        break;
+                    }
+                    cx.background_executor()
+                        .timer(Duration::from_millis(30))
+                        .await;
+                }
+                if !shown {
                     log_event(
                         "WARN",
                         &format!(
-                            "settings: could not pre-place the window on display 0x{:x}",
-                            u64::from(monitor)
-                        ),
-                    );
-                }
-            }
-            // GPUI shows the window on its first frame, so polling beats a fixed retry sleep.
-            let deadline = Instant::now() + Duration::from_secs(4);
-            let mut polls = 0u32;
-            let mut activations = 0u32;
-            let mut activated = false;
-            let mut shown = false;
-            loop {
-                polls += 1;
-                if polls == 1 || polls.is_multiple_of(4) {
-                    activations += 1;
-                    let _ = cx.update(|app| {
-                        window_handle
-                            .update(app, |_, window, _| window.resize(initial_size))
-                            .is_ok()
-                    });
-                    activated |= cx.update(|app| {
-                        window_handle
-                            .update(app, |_, window, _| window.activate_window())
-                            .is_ok()
-                    });
-                }
-                let visible = hwnd.is_some_and(window_is_visible);
-                let active = cx.update(|app| {
-                    window_handle
-                        .update(app, |_, window, _| window.is_window_active())
-                        .unwrap_or(false)
-                });
-                if visible || active || (hwnd.is_none() && activated) {
-                    shown = true;
-                    log_event(
-                        "INFO",
-                        &format!(
-                            "settings: window shown after hidden placement (attempt {activations}, polls {polls}, visible={visible}, active={active}, elapsed={}ms)",
+                            "settings: window remained hidden after {}ms (activation attempts {activations}); exiting so the next click can retry",
                             request_started.elapsed().as_millis()
                         ),
                     );
-                    break;
+                    cx.update(|app| app.quit());
                 }
-                if Instant::now() >= deadline {
-                    break;
-                }
-                cx.background_executor()
-                    .timer(Duration::from_millis(30))
-                    .await;
-            }
-            if !shown {
-                log_event(
-                    "WARN",
-                    &format!(
-                        "settings: window remained hidden after {}ms (activation attempts {activations}); exiting so the next click can retry",
-                        request_started.elapsed().as_millis()
-                    ),
-                );
-                cx.update(|app| app.quit());
-            }
-        })
-        .detach();
-    }
+            })
+            .detach();
+        }
 
-    #[cfg(target_os = "macos")]
-    {
-        cx.activate(true);
-        let _ = window_handle.update(cx, |_, window, _| window.activate_window());
-        cx.spawn(async move |cx| {
-            cx.background_executor()
-                .timer(Duration::from_millis(120))
-                .await;
-            cx.update(|app| {
-                app.activate(true);
-                let _ = window_handle.update(app, |_, window, _| window.activate_window());
-            });
-        })
-        .detach();
-    }
-    #[cfg(not(any(windows, target_os = "macos")))]
-    let _ = window_handle;
+        #[cfg(target_os = "macos")]
+        {
+            cx.activate(true);
+            let _ = window_handle.update(cx, |_, window, _| window.activate_window());
+            cx.spawn(async move |cx| {
+                cx.background_executor()
+                    .timer(Duration::from_millis(120))
+                    .await;
+                cx.update(|app| {
+                    app.activate(true);
+                    let _ = window_handle.update(app, |_, window, _| window.activate_window());
+                });
+            })
+            .detach();
+        }
+        #[cfg(not(any(windows, target_os = "macos")))]
+        let _ = window_handle;
+    });
 
     Some(window_handle)
 }
 
-fn show_settings(
-    cx: &mut App,
+async fn show_settings(
+    cx: &mut AsyncApp,
     anchor: Option<AnchorRect>,
     monitor: Option<DisplayId>,
     request_started: Instant,
 ) {
-    let existing = cx.windows().first().copied();
+    let existing = cx.update(|app| app.windows().first().copied());
     if let Some(handle) = existing {
-        let existing_display = handle
-            .update(cx, |_, window, cx| window_display_id(window, cx))
-            .ok()
-            .flatten();
+        let existing_display = cx.update(|app| {
+            handle
+                .update(app, |_, window, cx| window_display_id(window, cx))
+                .ok()
+                .flatten()
+        });
         if monitor.is_none() || existing_display == monitor {
-            #[cfg(target_os = "macos")]
-            set_macos_activation_policy(objc2_app_kit::NSApplicationActivationPolicy::Regular);
-            let _ = handle.update(cx, |_, window, _| window.activate_window());
-            #[cfg(target_os = "macos")]
-            cx.activate(true);
+            cx.update(|app| {
+                #[cfg(target_os = "macos")]
+                set_macos_activation_policy(objc2_app_kit::NSApplicationActivationPolicy::Regular);
+                let _ = handle.update(app, |_, window, _| window.activate_window());
+                #[cfg(target_os = "macos")]
+                app.activate(true);
+            });
             log_event("INFO", "settings: existing window focused");
             return;
         }
@@ -360,9 +374,11 @@ fn show_settings(
             "settings: moving the window to the requested display",
         );
         let previous = OPEN_SETTINGS_VIEW.with(|slot| slot.borrow().clone());
-        let saved = previous
-            .and_then(|view| view.update(cx, |view, cx| view.save(cx)).ok())
-            .unwrap_or(false);
+        let saved = cx.update(|app| {
+            previous
+                .and_then(|view| view.update(app, |view, cx| view.save(cx)).ok())
+                .unwrap_or(false)
+        });
         if !saved {
             log_event(
                 "WARN",
@@ -370,13 +386,18 @@ fn show_settings(
             );
             return;
         }
-        if open_settings_window(cx, anchor, monitor, request_started).is_some() {
-            let removed = handle
-                .update(cx, |_, window, _| window.remove_window())
-                .is_ok();
-            if !removed {
-                log_event("WARN", "settings: remove_window failed after the move");
-            }
+        if open_settings_window(cx, anchor, monitor, request_started)
+            .await
+            .is_some()
+        {
+            cx.update(|app| {
+                let removed = handle
+                    .update(app, |_, window, _| window.remove_window())
+                    .is_ok();
+                if !removed {
+                    log_event("WARN", "settings: remove_window failed after the move");
+                }
+            });
         } else {
             log_event(
                 "WARN",
@@ -385,7 +406,7 @@ fn show_settings(
         }
         return;
     }
-    open_settings_window(cx, anchor, monitor, request_started);
+    open_settings_window(cx, anchor, monitor, request_started).await;
 }
 
 fn start_request_loop(cx: &mut App) {
@@ -412,7 +433,7 @@ fn start_request_loop(cx: &mut App) {
         let anchor = request.anchor;
         let monitor = request.monitor.map(DisplayId::new);
         let request_started = Instant::now();
-        cx.update(|app| show_settings(app, anchor, monitor, request_started));
+        show_settings(cx, anchor, monitor, request_started).await;
     })
     .detach();
 }

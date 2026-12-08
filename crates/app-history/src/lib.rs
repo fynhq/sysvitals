@@ -169,9 +169,15 @@ pub fn run() {
             start_history_host(cx, resident, prewarm, anchor, monitor, ready_file);
             return;
         }
-        if open_history(cx, anchor, monitor, ready_file.as_deref()).is_none() {
-            cx.quit();
-        }
+        cx.spawn(async move |cx| {
+            if open_history(cx, anchor, monitor, ready_file.as_deref())
+                .await
+                .is_none()
+            {
+                cx.update(|app| app.quit());
+            }
+        })
+        .detach();
     });
     if !resident {
         if let Some(path) = ready_file_for_exit {
@@ -181,18 +187,20 @@ pub fn run() {
     log_event("INFO", "history: exited");
 }
 
-fn open_history(
-    cx: &mut App,
+async fn open_history(
+    cx: &mut AsyncApp,
     anchor: Option<AnchorRect>,
     monitor: Option<DisplayId>,
     ready_file: Option<&std::path::Path>,
 ) -> Option<AnyWindowHandle> {
     let request_started = begin_open();
-    let window_handle = open_history_window(cx, anchor, monitor)?;
+    let window_handle = open_history_window(cx, anchor, monitor).await?;
     write_ready_marker(ready_file);
-    sysvitals_panel::log_first_frames(window_handle, cx, "history", request_started);
-    #[cfg(windows)]
-    spawn_history_activation(cx, window_handle);
+    cx.update(|app| {
+        sysvitals_panel::log_first_frames(window_handle, app, "history", request_started);
+        #[cfg(windows)]
+        spawn_history_activation(app, window_handle);
+    });
     Some(window_handle)
 }
 
@@ -250,17 +258,20 @@ fn start_history_host(
     monitor: Option<DisplayId>,
     ready_file: Option<std::path::PathBuf>,
 ) {
-    if prewarm {
-        log_event("INFO", "history: prewarmed without a window");
-    } else if open_history(cx, anchor, monitor, ready_file.as_deref()).is_none() {
-        log_event(
-            "WARN",
-            "history: initial window failed to open; exiting so the next click can retry",
-        );
-        cx.quit();
-        return;
-    }
     cx.spawn(async move |cx| {
+        if prewarm {
+            log_event("INFO", "history: prewarmed without a window");
+        } else if open_history(cx, anchor, monitor, ready_file.as_deref())
+            .await
+            .is_none()
+        {
+            log_event(
+                "WARN",
+                "history: initial window failed to open; exiting so the next click can retry",
+            );
+            cx.update(|app| app.quit());
+            return;
+        }
         let mut idle_since: Option<Instant> = None;
         let mut idle_handled = false;
         let mut gpu_release_handled = false;
@@ -343,15 +354,14 @@ fn start_history_host(
                     return;
                 }
             }
-            let result = cx.update(|app| {
-                apply_history_request(
-                    app,
-                    request.action,
-                    request.anchor,
-                    request.monitor.map(DisplayId::new),
-                    ready_file.as_deref(),
-                )
-            });
+            let result = apply_history_request(
+                cx,
+                request.action,
+                request.anchor,
+                request.monitor.map(DisplayId::new),
+                ready_file.as_deref(),
+            )
+            .await;
             if let Err(error) = result {
                 log_event("WARN", &format!("history: panel request failed: {error}"));
                 cx.update(|app| app.quit());
@@ -366,8 +376,8 @@ fn start_history_host(
     .detach();
 }
 
-fn apply_history_request(
-    cx: &mut App,
+async fn apply_history_request(
+    cx: &mut AsyncApp,
     action: PanelAction,
     anchor: Option<AnchorRect>,
     monitor: Option<DisplayId>,
@@ -375,17 +385,21 @@ fn apply_history_request(
 ) -> Result<(), String> {
     #[cfg(not(target_os = "macos"))]
     let generation = REOPEN_GEN.fetch_add(1, Ordering::SeqCst).wrapping_add(1);
-    let existing = cx.windows().first().copied();
+    let existing = cx.update(|app| app.windows().first().copied());
     if let Some(handle) = existing {
-        let existing_display = handle
-            .update(cx, |_, window, cx| window_display_id(window, cx))
-            .ok()
-            .flatten();
+        let existing_display = cx.update(|app| {
+            handle
+                .update(app, |_, window, cx| window_display_id(window, cx))
+                .ok()
+                .flatten()
+        });
         let same_monitor = monitor.is_none() || existing_display == monitor;
         if resolve_panel_target(action, same_monitor, true) == PanelTarget::Close {
-            let removed = handle
-                .update(cx, |_, window, _| window.remove_window())
-                .is_ok();
+            let removed = cx.update(|app| {
+                handle
+                    .update(app, |_, window, _| window.remove_window())
+                    .is_ok()
+            });
             if removed {
                 log_event("INFO", "history: window closed by indicator");
                 return Ok(());
@@ -394,7 +408,9 @@ fn apply_history_request(
             return Ok(());
         }
         if resolve_panel_target(action, same_monitor, true) == PanelTarget::Focus {
-            let _ = handle.update(cx, |_, window, _| window.activate_window());
+            cx.update(|app| {
+                let _ = handle.update(app, |_, window, _| window.activate_window());
+            });
             return Ok(());
         }
         #[cfg(target_os = "macos")]
@@ -403,14 +419,16 @@ fn apply_history_request(
             // replacement first so a display move never empties the app. The
             // old popup also closes itself when the new window takes focus.
             log_event("INFO", "history: moving the popup to the requested display");
-            if open_history(cx, anchor, monitor, None).is_some() {
-                if cx.windows().contains(&handle)
-                    && handle
-                        .update(cx, |_, window, _| window.remove_window())
-                        .is_err()
-                {
-                    log_event("WARN", "history: old popup did not close after the move");
-                }
+            if open_history(cx, anchor, monitor, None).await.is_some() {
+                cx.update(|app| {
+                    if app.windows().contains(&handle)
+                        && handle
+                            .update(app, |_, window, _| window.remove_window())
+                            .is_err()
+                    {
+                        log_event("WARN", "history: old popup did not close after the move");
+                    }
+                });
             } else {
                 log_event(
                     "WARN",
@@ -421,9 +439,11 @@ fn apply_history_request(
         }
         #[cfg(not(target_os = "macos"))]
         {
-            let removed = handle
-                .update(cx, |_, window, _| window.remove_window())
-                .is_ok();
+            let removed = cx.update(|app| {
+                handle
+                    .update(app, |_, window, _| window.remove_window())
+                    .is_ok()
+            });
             if !removed {
                 log_event("WARN", "history: remove_window failed before the move");
             }
@@ -432,15 +452,13 @@ fn apply_history_request(
                 cx.background_executor()
                     .timer(Duration::from_millis(50))
                     .await;
-                cx.update(|app| {
+                let proceed = cx.update(|app| {
                     let current = REOPEN_GEN.load(Ordering::SeqCst);
-                    if !reopen_is_current(generation, current, !app.windows().is_empty()) {
-                        return;
-                    }
-                    if open_history(app, anchor, monitor, None).is_none() {
-                        log_event("WARN", "history: reopen on the requested display failed");
-                    }
+                    reopen_is_current(generation, current, !app.windows().is_empty())
                 });
+                if proceed && open_history(cx, anchor, monitor, None).await.is_none() {
+                    log_event("WARN", "history: reopen on the requested display failed");
+                }
             })
             .detach();
             return Ok(());
@@ -448,6 +466,7 @@ fn apply_history_request(
     }
 
     open_history(cx, anchor, monitor, ready_file)
+        .await
         .map(|_| ())
         .ok_or_else(|| "open_history_window returned no window".to_string())
 }

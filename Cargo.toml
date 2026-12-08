@@ -69,7 +69,7 @@ sysvitals-support = { path = "crates/support" }
 # are Windows and macOS only, so the Linux-only `x11` default is opted out;
 # `gpui-pre`, `component` and `assets` mirror the remaining defaults (0.12 made
 # the upstream GPUI backend a default feature, so it must be named explicitly).
-gpui-kit = { version = "=0.12.0", default-features = false, features = ["gpui-pre", "component", "assets"] }
+gpui-kit = { version = "=0.13.0", default-features = false, features = ["gpui-pre", "component", "assets"] }
 
 # Local-time formatting for history chart labels, clipboard rows and log
 # timestamps. Default features keep the system time zone plus the embedded
