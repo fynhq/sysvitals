@@ -7,7 +7,7 @@ pub(crate) async fn open_history_window(
     anchor: Option<AnchorRect>,
     monitor: Option<DisplayId>,
 ) -> Option<(AnyWindowHandle, Option<gpui_kit::Size<Pixels>>)> {
-    let opened = cx.update(|cx| {
+    let (opened, layout_size) = cx.update(|cx| {
         let cfg = match config_path() {
             Ok(path) => match Config::load(&path) {
                 Ok((cfg, issues)) => {
@@ -91,9 +91,12 @@ pub(crate) async fn open_history_window(
             ..Default::default()
         };
 
-        gpui_kit::open_window(window_options, cx, move |_window, cx| {
-            cx.new(|cx| HistoryView::new(lang, layout_size, cx))
-        })
+        (
+            gpui_kit::open_window(window_options, cx, move |_window, cx| {
+                cx.new(|cx| HistoryView::new(lang, layout_size, cx))
+            }),
+            layout_size,
+        )
     });
     let (window_handle, _view) = match opened.await {
         Ok(opened) => opened,
