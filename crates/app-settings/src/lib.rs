@@ -224,6 +224,8 @@ async fn open_settings_window(
         });
         (opened, initial_size)
     });
+    #[cfg(not(windows))]
+    let _ = initial_size;
     let (window_handle, view) = match opened.await {
         Ok(opened) => opened,
         Err(e) => {
