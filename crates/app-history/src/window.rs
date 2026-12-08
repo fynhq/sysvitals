@@ -6,7 +6,7 @@ pub(crate) async fn open_history_window(
     cx: &mut AsyncApp,
     anchor: Option<AnchorRect>,
     monitor: Option<DisplayId>,
-) -> Option<AnyWindowHandle> {
+) -> Option<(AnyWindowHandle, Option<Size<Pixels>>)> {
     let opened = cx.update(|cx| {
         let cfg = match config_path() {
             Ok(path) => match Config::load(&path) {
@@ -80,7 +80,13 @@ pub(crate) async fn open_history_window(
             is_movable: !anchored,
             is_resizable: !anchored,
             window_background: backdrop_for(detect_material()),
+            #[cfg(windows)]
+            show: false,
+            #[cfg(windows)]
+            focus: false,
+            #[cfg(not(windows))]
             show: true,
+            #[cfg(not(windows))]
             focus: true,
             ..Default::default()
         };
@@ -104,5 +110,5 @@ pub(crate) async fn open_history_window(
             WINDOW_CREATED_MS.load(Ordering::Relaxed)
         ),
     );
-    Some(window_handle)
+    Some((window_handle, layout_size))
 }

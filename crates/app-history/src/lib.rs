@@ -29,7 +29,8 @@ use sysvitals_panel::{
 };
 #[cfg(windows)]
 use sysvitals_panel::{
-    foreground_window_description, take_window_foreground, window_has_foreground, window_hwnd,
+    foreground_window_description, preplace_hidden_window, take_window_foreground,
+    window_has_foreground, window_hwnd,
 };
 
 static START: OnceLock<Instant> = OnceLock::new();
@@ -194,57 +195,102 @@ async fn open_history(
     ready_file: Option<&std::path::Path>,
 ) -> Option<AnyWindowHandle> {
     let request_started = begin_open();
-    let window_handle = open_history_window(cx, anchor, monitor).await?;
+    let (window_handle, fixed_size) = open_history_window(cx, anchor, monitor).await?;
     write_ready_marker(ready_file);
+    #[cfg(not(windows))]
+    let _ = fixed_size;
     cx.update(|app| {
         sysvitals_panel::log_first_frames(window_handle, app, "history", request_started);
         #[cfg(windows)]
-        spawn_history_activation(app, window_handle);
+        spawn_history_activation(app, window_handle, monitor, fixed_size);
     });
     Some(window_handle)
 }
 
 #[cfg(windows)]
-fn spawn_history_activation(cx: &mut App, window_handle: AnyWindowHandle) {
+fn spawn_history_activation(
+    cx: &mut App,
+    window_handle: AnyWindowHandle,
+    monitor: Option<DisplayId>,
+    fixed_size: Option<Size<Pixels>>,
+) {
+    let hwnd = window_handle
+        .update(cx, |_, window, _| window_hwnd(&*window))
+        .ok()
+        .flatten();
+    if hwnd.is_none() {
+        log_event("WARN", "history: popup has no native window handle");
+    }
     cx.spawn(async move |cx| {
-        // gpui_kit::open_window roots the window in its own wrapper view, so
-        // downcast::<HistoryView>() is always None and the handle stays untyped;
-        // the view watches the system foreground from its render pass.
-        for attempt in 0..3 {
-            let active = cx.update(|app| {
-                window_handle
-                    .update(app, |_view, window, _cx| {
-                        if let Some(hwnd) = window_hwnd(&*window) {
-                            let taken = take_window_foreground(hwnd);
-                            if attempt == 0 {
-                                log_event(
-                                    if taken { "INFO" } else { "WARN" },
-                                    if taken {
-                                        "history: popup took the system foreground"
-                                    } else {
-                                        "history: the system denied the popup the foreground"
-                                    },
-                                );
+        // Place the hidden window on its target display first, so the cross-DPI rescale
+        // and the size correction both happen before the first visible frame.
+        if let (Some(hwnd), Some(monitor)) = (hwnd, monitor) {
+            if !preplace_hidden_window(hwnd, monitor) {
+                log_event(
+                    "WARN",
+                    &format!(
+                        "history: could not pre-place the window on display 0x{:x}",
+                        u64::from(monitor)
+                    ),
+                );
+            }
+        }
+        // GPUI shows the window on activation, so poll instead of sleeping a fixed delay.
+        let deadline = Instant::now() + Duration::from_secs(4);
+        let mut polls = 0u32;
+        let mut took_foreground = false;
+        loop {
+            polls += 1;
+            if polls == 1 || polls.is_multiple_of(4) {
+                let state = cx.update(|app| {
+                    window_handle
+                        .update(app, |_view, window, _cx| {
+                            let mut took = false;
+                            if let Some(hwnd) = window_hwnd(&*window) {
+                                took = take_window_foreground(hwnd);
                             }
-                        } else if attempt == 0 {
-                            log_event("WARN", "history: popup has no native window handle");
+                            if let Some(size) = fixed_size {
+                                window.resize(size);
+                            }
+                            window.activate_window();
+                            (took, window.is_window_active())
+                        })
+                        .ok()
+                });
+                match state {
+                    // None: the window closed before activation settled.
+                    None => return,
+                    Some((took, active)) => {
+                        if took && !took_foreground {
+                            took_foreground = true;
+                            log_event("INFO", "history: popup took the system foreground");
                         }
-                        window.activate_window();
-                        window.is_window_active()
-                    })
-                    .ok()
-            });
-            // None: the window closed before activation settled. Some(true): it is active.
-            if active != Some(false) {
-                return;
+                        if active {
+                            log_event(
+                                "INFO",
+                                &format!(
+                                    "history: window shown after hidden placement (polls {polls})"
+                                ),
+                            );
+                            return;
+                        }
+                    }
+                }
+            }
+            if Instant::now() >= deadline {
+                break;
             }
             cx.background_executor()
-                .timer(Duration::from_millis(500))
+                .timer(Duration::from_millis(30))
                 .await;
         }
         log_event(
             "WARN",
-            "history: popup never reported activation; Esc and click-away may not be armed",
+            if took_foreground {
+                "history: popup never reported activation; Esc and click-away may not be armed"
+            } else {
+                "history: the system denied the popup the foreground; Esc and click-away may not be armed"
+            },
         );
     })
     .detach();
