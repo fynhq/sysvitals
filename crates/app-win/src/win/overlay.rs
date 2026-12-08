@@ -28,6 +28,13 @@ pub(crate) fn overlay_by_hwnd(hwnd: HWND) -> Option<Overlay> {
     OVERLAYS.with(|slot| slot.borrow().iter().find(|o| o.hwnd == hwnd).copied())
 }
 
+// A fresh overlay still reports its creation monitor's DPI; the owning taskbar knows the target screen.
+pub(crate) fn overlay_dpi(hwnd: HWND) -> u32 {
+    overlay_by_hwnd(hwnd)
+        .map(|ov| dpi_for(ov.taskbar))
+        .unwrap_or_else(|| dpi_for(hwnd))
+}
+
 pub(crate) fn with_overlay_mut<R>(hwnd: HWND, f: impl FnOnce(&mut Overlay) -> R) -> Option<R> {
     OVERLAYS.with(|slot| slot.borrow_mut().iter_mut().find(|o| o.hwnd == hwnd).map(f))
 }
@@ -769,7 +776,9 @@ fn placement(input: PlacementInput) -> Placement {
         } else {
             input.tray_left - input.width
         };
-        let y = input.bar.top + (input.bar.bottom - input.bar.top - input.height) / 2;
+        let y = (input.bar.top + (input.bar.bottom - input.bar.top - input.height) / 2)
+            .min(input.monitor.bottom - input.height)
+            .max(input.monitor.top);
         (x, y)
     };
 
@@ -1053,6 +1062,20 @@ mod tests {
         sample.tray_left = -100;
 
         assert_eq!(placement(sample), placed(-220, 1036, 120, 40, true));
+    }
+
+    #[test]
+    fn bottom_bar_clamps_a_one_pixel_taller_window_into_the_monitor() {
+        let mut sample = input(
+            rect(1920, 1392, 4480, 1440),
+            rect(1920, 0, 4480, 1440),
+            215,
+            49,
+        );
+        sample.left_anchored = true;
+        sample.left_margin_px = 16;
+
+        assert_eq!(placement(sample), placed(1936, 1391, 215, 49, true));
     }
 
     #[test]

@@ -205,7 +205,7 @@ pub(crate) unsafe fn resize_overlay(
     cfg: &Config,
     reserves: &FrameReserves,
 ) {
-    let dpi = dpi_for(hwnd);
+    let dpi = overlay_dpi(hwnd);
     let spacing_px = cfg.display.item_spacing as i32;
     let line_pad = scale_px(FRAME_LINE_PAD_PX, dpi);
     let hdc = GetDC(Some(hwnd));
@@ -216,7 +216,7 @@ pub(crate) unsafe fn resize_overlay(
         );
         return;
     }
-    let font = make_font_for(hwnd, vertical);
+    let font = make_font_for(dpi, vertical);
     let old = SelectObject(hdc, font.into());
     let m = measure_frame(hdc, row, spacing_px, vertical, line_pad, Some(reserves));
     SelectObject(hdc, old);
@@ -548,7 +548,7 @@ pub(crate) unsafe fn render_layered(
     }
 
     let (_, face) = ui_font();
-    let dpi = dpi_for(hwnd);
+    let dpi = overlay_dpi(hwnd);
     let pad = pad_px(dpi, vertical);
     let content_offset = if !vertical && reserves.has_slots() {
         pad + width_slack_px(dpi, vertical) / 2
@@ -563,7 +563,7 @@ pub(crate) unsafe fn render_layered(
         cfg.display.item_spacing as i32,
         content_offset,
         indicator_text_rgb(cfg),
-        effective_font_height_for(hwnd, vertical),
+        effective_font_height(dpi, vertical),
         TEXT_WEIGHT.load(Ordering::Relaxed),
         &face,
         scale_px(FRAME_LINE_PAD_PX, dpi),

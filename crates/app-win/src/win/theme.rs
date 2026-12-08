@@ -126,11 +126,10 @@ pub(crate) fn dpi_for(hwnd: HWND) -> u32 {
     .max(96)
 }
 
-pub(crate) fn effective_font_height_for(hwnd: HWND, vertical: bool) -> i32 {
+pub(crate) fn effective_font_height(dpi: u32, vertical: bool) -> i32 {
     let (height, _) = ui_font();
     let system_dpi = (unsafe { GetDpiForSystem() }).max(96) as i32;
-    let window_dpi = dpi_for(hwnd) as i32;
-    let height = height * window_dpi / system_dpi;
+    let height = height * dpi.max(96) as i32 / system_dpi;
     if vertical {
         (height * VERTICAL_FONT_HUNDREDTHS / 100).min(-1)
     } else {
@@ -158,10 +157,10 @@ pub(crate) fn width_slack_px(dpi: u32, vertical: bool) -> i32 {
     )
 }
 
-pub(crate) unsafe fn make_font_for(hwnd: HWND, vertical: bool) -> HFONT {
+pub(crate) unsafe fn make_font_for(dpi: u32, vertical: bool) -> HFONT {
     let (_, face) = ui_font();
     create_font(
-        effective_font_height_for(hwnd, vertical),
+        effective_font_height(dpi, vertical),
         TEXT_WEIGHT.load(Ordering::Relaxed),
         &face,
     )
