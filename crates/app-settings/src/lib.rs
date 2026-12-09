@@ -16,9 +16,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use sysvitals_core::cli::AnchorRect;
-use sysvitals_core::config::{
-    ALLOWED_INTERVAL_MS, ALLOWED_ITEM_SPACING_PX, ALLOWED_LEFT_MARGIN_PX, MAX_PREFIX_CHARS,
-};
+use sysvitals_core::config::{ALLOWED_INTERVAL_MS, ALLOWED_LEFT_MARGIN_PX, MAX_PREFIX_CHARS};
 use sysvitals_core::{t, Anchor, Config, Language, Theme};
 use sysvitals_panel::{
     acquire_instance_lock, anchor_arg, anchor_monitor_arg, anchor_visible_bounds, backdrop_for,
@@ -31,16 +29,12 @@ use sysvitals_panel::{
 use sysvitals_panel::{preplace_hidden_window, taskbar_al, window_hwnd, window_is_visible};
 
 mod config;
-#[cfg(target_os = "macos")]
-mod macos_select;
 mod platform;
 mod theme;
 mod view;
 mod widgets;
 
 pub(crate) use config::*;
-#[cfg(target_os = "macos")]
-pub(crate) use macos_select::*;
 pub(crate) use platform::*;
 pub(crate) use theme::*;
 pub(crate) use view::*;

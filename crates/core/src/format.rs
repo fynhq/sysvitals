@@ -331,7 +331,7 @@ mod tests {
     }
 
     #[test]
-    fn single_row_exposes_items_for_pixel_spacing() {
+    fn single_row_exposes_items_for_pixel_layout() {
         let mut cfg = Config::default();
         cfg.display.dual_row = false;
         let f = format_frame(&snap(29.0, 68.0, 1024.0, 2048.0), &cfg);
@@ -339,12 +339,10 @@ mod tests {
             f.items,
             vec!["CPU: 29%", "MEM: 68%", "U: 1.00 K/s", "D: 2.00 K/s"]
         );
-        let mut cfg2 = Config::default();
-        cfg2.display.dual_row = false;
-        cfg2.display.item_spacing = 24;
-        let f2 = format_frame(&snap(29.0, 68.0, 1024.0, 2048.0), &cfg2);
-        assert_eq!(f2.items, f.items);
-        assert_eq!(f2.lines[0].render(), f.lines[0].render());
+        assert_eq!(
+            f.lines[0].render(),
+            "CPU: 29%  MEM: 68%  U: 1.00 K/s  D: 2.00 K/s"
+        );
     }
 
     #[test]

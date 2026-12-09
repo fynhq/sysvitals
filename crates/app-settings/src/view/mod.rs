@@ -5,18 +5,17 @@ use super::*;
 #[cfg(windows)]
 use sysvitals_panel::restore_window_size_after_move;
 
+#[cfg(windows)]
 fn px_items(values: &[u32]) -> Vec<String> {
     values.iter().map(|px| format!("{px} px")).collect()
 }
 
-pub(crate) fn spacing_items() -> Vec<String> {
-    px_items(&ALLOWED_ITEM_SPACING_PX)
-}
-
+#[cfg(windows)]
 pub(crate) fn margin_items() -> Vec<String> {
     px_items(&ALLOWED_LEFT_MARGIN_PX)
 }
 
+#[cfg(windows)]
 pub(crate) fn anchor_items(lang: Language) -> Vec<String> {
     vec![
         t(lang, "anchor.right").to_string(),
@@ -35,23 +34,23 @@ pub(crate) struct SettingsView {
     pub(crate) prefix_down: Entity<InputState>,
     pub(crate) lang_idx: usize,
     pub(crate) interval_idx: usize,
-    pub(crate) spacing_idx: usize,
     pub(crate) margin_idx: usize,
     pub(crate) theme_idx: usize,
     pub(crate) anchor_idx: usize,
     #[cfg(windows)]
-    pub(crate) spacing_select: Entity<StringSelectState>,
-    #[cfg(windows)]
     pub(crate) margin_select: Entity<StringSelectState>,
     #[cfg(windows)]
     pub(crate) anchor_select: Entity<StringSelectState>,
+    #[cfg(windows)]
     pub(crate) layout_available: bool,
+    #[cfg(windows)]
     pub(crate) vertical_taskbar: bool,
     pub(crate) last_accent: Option<u32>,
     pub(crate) save_failed: std::cell::Cell<bool>,
     pub(crate) config_save_enabled: bool,
     pub(crate) config_notice: Option<ConfigLoadNotice>,
     pub(crate) last_saved_toml: Option<String>,
+    #[cfg(windows)]
     pub(crate) last_taskbar_probe: Option<Instant>,
     #[cfg(windows)]
     pub(crate) initial_size: gpui_kit::Size<Pixels>,
@@ -103,10 +102,6 @@ impl SettingsView {
             .iter()
             .position(|v| *v == cfg.sample.interval_ms)
             .unwrap_or(0);
-        let spacing_idx = ALLOWED_ITEM_SPACING_PX
-            .iter()
-            .position(|v| *v == cfg.display.item_spacing)
-            .unwrap_or(0);
         let margin_idx = ALLOWED_LEFT_MARGIN_PX
             .iter()
             .position(|v| *v == cfg.windows.left_margin_px)
@@ -122,15 +117,6 @@ impl SettingsView {
             Theme::Dark => 2,
         };
 
-        #[cfg(windows)]
-        let spacing_select = cx.new(|cx| {
-            SelectState::new(
-                SearchableVec::new(spacing_items()),
-                Some(IndexPath::new(spacing_idx)),
-                window,
-                cx,
-            )
-        });
         #[cfg(windows)]
         let margin_select = cx.new(|cx| {
             SelectState::new(
@@ -153,16 +139,6 @@ impl SettingsView {
         let mut _subscriptions: Vec<Subscription> = Vec::new();
         #[cfg(windows)]
         {
-            _subscriptions.push(cx.subscribe(&spacing_select, |this: &mut Self, _, ev, cx| {
-                if let SelectEvent::Confirm(Some(value)) = ev {
-                    let items = spacing_items();
-                    if let Some(i) = items.iter().position(|s| s == value) {
-                        this.spacing_idx = i;
-                        this.save(cx);
-                        cx.notify();
-                    }
-                }
-            }));
             _subscriptions.push(cx.subscribe(&margin_select, |this: &mut Self, _, ev, cx| {
                 if let SelectEvent::Confirm(Some(value)) = ev {
                     let items = margin_items();
@@ -232,23 +208,23 @@ impl SettingsView {
             prefix_down,
             lang_idx,
             interval_idx,
-            spacing_idx,
             margin_idx,
             theme_idx,
             anchor_idx,
             #[cfg(windows)]
-            spacing_select,
-            #[cfg(windows)]
             margin_select,
             #[cfg(windows)]
             anchor_select,
+            #[cfg(windows)]
             layout_available: layout_available(),
+            #[cfg(windows)]
             vertical_taskbar: taskbar_is_vertical(),
             last_accent: None,
             save_failed: std::cell::Cell::new(false),
             config_save_enabled,
             config_notice,
             last_saved_toml,
+            #[cfg(windows)]
             last_taskbar_probe: Some(Instant::now()),
             #[cfg(windows)]
             initial_size,
@@ -289,7 +265,6 @@ impl SettingsView {
         let mut cfg = self.cfg.clone();
         cfg.display.language = Language::ALL[self.lang_idx];
         cfg.sample.interval_ms = ALLOWED_INTERVAL_MS[self.interval_idx];
-        cfg.display.item_spacing = ALLOWED_ITEM_SPACING_PX[self.spacing_idx];
         cfg.windows.left_margin_px = ALLOWED_LEFT_MARGIN_PX[self.margin_idx];
         cfg.windows.anchor = if self.anchor_idx == 1 {
             Anchor::Left
@@ -359,7 +334,7 @@ impl SettingsView {
                 "INFO",
                 &format!(
                     "settings: config saved (interval={}ms, language={:?}, theme={:?}, \
-                     dual_row={}, show_resources={}, show_network={}, item_spacing={}px, \
+                     dual_row={}, show_resources={}, show_network={}, \
                      auto_start={})",
                     cfg.sample.interval_ms,
                     cfg.display.language,
@@ -367,7 +342,6 @@ impl SettingsView {
                     cfg.display.dual_row,
                     cfg.display.show_resources,
                     cfg.display.show_network,
-                    cfg.display.item_spacing,
                     cfg.startup.auto_start,
                 ),
             );
@@ -397,21 +371,12 @@ impl SettingsView {
 
 mod render;
 
-#[cfg(test)]
+#[cfg(all(test, windows))]
 mod tests {
-    use super::{
-        anchor_items, margin_items, spacing_items, t, Language, ALLOWED_ITEM_SPACING_PX,
-        ALLOWED_LEFT_MARGIN_PX,
-    };
+    use super::{anchor_items, margin_items, t, Language, ALLOWED_LEFT_MARGIN_PX};
 
     #[test]
     fn pixel_presets_match_the_allowed_values() {
-        let spacing = spacing_items();
-        assert_eq!(spacing.len(), ALLOWED_ITEM_SPACING_PX.len());
-        for (item, value) in spacing.iter().zip(ALLOWED_ITEM_SPACING_PX) {
-            assert_eq!(item, &format!("{value} px"));
-        }
-
         let margins = margin_items();
         assert_eq!(margins.len(), ALLOWED_LEFT_MARGIN_PX.len());
         for (item, value) in margins.iter().zip(ALLOWED_LEFT_MARGIN_PX) {

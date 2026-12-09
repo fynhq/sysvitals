@@ -101,7 +101,6 @@ pub(crate) fn dual_row_font(size: f64) -> Retained<NSFont> {
 
 pub(crate) fn render_indicator(row: &FormattedRow, cfg: &Config) {
     let dual = cfg.display.dual_row && row.lines.len() > 1;
-    let spacing = f64::from(cfg.display.item_spacing);
     if !cfg.display.show_resources && !cfg.display.show_network {
         clear_indicator();
         return;
@@ -109,10 +108,7 @@ pub(crate) fn render_indicator(row: &FormattedRow, cfg: &Config) {
     let img_h = NSStatusBar::systemStatusBar().thickness();
 
     let base = NSFont::menuBarFontOfSize(0.0);
-    let input_signature = format!(
-        "{dual}|{spacing}|{img_h:.1}|{:.2}|{row:?}",
-        base.pointSize()
-    );
+    let input_signature = format!("{dual}|{img_h:.1}|{:.2}|{row:?}", base.pointSize());
     if RENDER_INPUT_SIGNATURE.with(|sig| *sig.borrow() == input_signature)
         && STATUS_IMAGE.with(|image| image.borrow().is_some())
     {
@@ -191,8 +187,8 @@ pub(crate) fn render_indicator(row: &FormattedRow, cfg: &Config) {
         let left_slot = column_reserve(&left_metrics, cfg, &font).max(left_w);
         let right_slot = column_reserve(&right_metrics, cfg, &font).max(right_w);
         let has_right = runs.iter().any(|r| r.ra.is_some());
-        width = left_slot + (if has_right { spacing + right_slot } else { 0.0 });
-        let right_x = left_slot + spacing;
+        width = left_slot + (if has_right { right_slot } else { 0.0 });
+        let right_x = left_slot;
         for (i, r) in runs.iter().enumerate() {
             let y = y0 + line_step * i as f64;
             items.push(DrawItem {
@@ -266,9 +262,9 @@ pub(crate) fn render_indicator(row: &FormattedRow, cfg: &Config) {
             };
             let y = ((img_h - h) / 2.0).max(0.0);
             items.push(DrawItem { attr, x, y });
-            slot_start += slot + spacing;
+            slot_start += slot;
         }
-        width = slot_start - spacing;
+        width = slot_start;
     }
     if items.is_empty() || width <= 0.0 {
         clear_indicator();
@@ -276,7 +272,7 @@ pub(crate) fn render_indicator(row: &FormattedRow, cfg: &Config) {
     }
 
     let sig = format!(
-        "{dual}|{spacing}|{img_h:.1}|{:.2}|{width:.1}|{line_step:.2}|{}",
+        "{dual}|{img_h:.1}|{:.2}|{width:.1}|{line_step:.2}|{}",
         font.pointSize(),
         texts.join("\u{1}")
     );

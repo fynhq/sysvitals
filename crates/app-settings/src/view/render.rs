@@ -2,19 +2,23 @@
 
 use super::*;
 
+#[cfg(windows)]
 use gpui_kit::component::collapsible::Collapsible;
 #[cfg(not(target_os = "macos"))]
 use sysvitals_core::backdrop::Material;
 
 impl Render for SettingsView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let probe_due = self
-            .last_taskbar_probe
-            .is_none_or(|last| last.elapsed() >= std::time::Duration::from_secs(1));
-        if probe_due {
-            self.vertical_taskbar = taskbar_is_vertical();
-            self.layout_available = layout_available();
-            self.last_taskbar_probe = Some(Instant::now());
+        #[cfg(windows)]
+        {
+            let probe_due = self
+                .last_taskbar_probe
+                .is_none_or(|last| last.elapsed() >= std::time::Duration::from_secs(1));
+            if probe_due {
+                self.vertical_taskbar = taskbar_is_vertical();
+                self.layout_available = layout_available();
+                self.last_taskbar_probe = Some(Instant::now());
+            }
         }
         if self._deactivation.is_none() {
             let sub = cx.observe_window_activation(window, |this: &mut Self, window, cx| {
@@ -123,16 +127,15 @@ impl Render for SettingsView {
                 None
             }
         };
+        #[cfg(windows)]
         let show_margin = (self.layout_available && self.anchor_idx == 1 && !self.vertical_taskbar)
             || self.vertical_taskbar;
+        #[cfg(windows)]
         let margin_title = if self.vertical_taskbar {
             t(lang, "settings.top_margin").to_string()
         } else {
             t(lang, "settings.left_margin").to_string()
         };
-        #[cfg(windows)]
-        let mut spacing_select =
-            Select::new(&self.spacing_select).accessibility_label(t(lang, "settings.item_spacing"));
         #[cfg(windows)]
         let mut margin_select = Select::new(&self.margin_select)
             .disabled(!show_margin)
@@ -142,10 +145,6 @@ impl Render for SettingsView {
             Select::new(&self.anchor_select).accessibility_label(t(lang, "settings.anchor"));
         #[cfg(windows)]
         if let Some((bg, border, radius)) = control {
-            spacing_select = spacing_select
-                .bg(bg)
-                .border_color(border)
-                .rounded(px(radius));
             margin_select = margin_select
                 .bg(bg)
                 .border_color(border)
@@ -156,64 +155,10 @@ impl Render for SettingsView {
                 .rounded(px(radius));
         }
 
-        #[cfg(target_os = "macos")]
-        let mac_style = {
-            let theme = cx.theme();
-            MacSelectStyle {
-                background: theme.input_background(),
-                foreground: theme.foreground,
-                border: theme.input,
-                caret: theme.muted_foreground,
-                radius: theme.radius,
-            }
-        };
-        #[cfg(windows)]
-        let spacing_control = blur_on_outside(div().w(px(140.))).child(spacing_select);
         #[cfg(windows)]
         let margin_control = blur_on_outside(div().w(px(140.))).child(margin_select);
         #[cfg(windows)]
         let anchor_control = blur_on_outside(div().w(px(140.))).child(anchor_select);
-        #[cfg(target_os = "macos")]
-        let spacing_control = div().w(px(140.)).child(mac_select_trigger(
-            "spacing-trigger",
-            spacing_items()[self.spacing_idx].clone(),
-            t(lang, "settings.item_spacing").to_string(),
-            mac_style,
-            cx.listener(|this, _, _, cx| {
-                mac_select_popup(cx, spacing_items(), this.spacing_idx, |view, index| {
-                    view.spacing_idx = index
-                });
-            }),
-        ));
-        #[cfg(target_os = "macos")]
-        let margin_control = div().w(px(140.)).child(mac_select_trigger(
-            "margin-trigger",
-            margin_items()[self.margin_idx].clone(),
-            margin_title.clone(),
-            mac_style,
-            cx.listener(move |this, _, _, cx| {
-                if show_margin {
-                    mac_select_popup(cx, margin_items(), this.margin_idx, |view, index| {
-                        view.margin_idx = index
-                    });
-                }
-            }),
-        ));
-        #[cfg(target_os = "macos")]
-        let anchor_control = div().w(px(140.)).child(mac_select_trigger(
-            "anchor-trigger",
-            anchor_items(self.current_lang())[self.anchor_idx].clone(),
-            t(lang, "settings.anchor").to_string(),
-            mac_style,
-            cx.listener(|this, _, _, cx| {
-                mac_select_popup(
-                    cx,
-                    anchor_items(this.current_lang()),
-                    this.anchor_idx,
-                    |view, index| view.anchor_idx = index,
-                );
-            }),
-        ));
 
         let dark = cx.theme().mode.is_dark();
 
@@ -376,27 +321,20 @@ impl Render for SettingsView {
                 dim,
             ));
 
-        let mut layout_card = settings_card(card_bg, card_border).child(labeled_row(
-            "row-spacing",
-            t(lang, "settings.item_spacing").to_string(),
-            IconName::Frame,
-            spacing_control,
-            dim,
-        ));
-        if self.layout_available && !self.vertical_taskbar {
-            layout_card = layout_card
-                .child(card_divider(dark, scale_factor))
-                .child(labeled_row(
+        #[cfg(windows)]
+        let layout_card = {
+            let mut card = settings_card(card_bg, card_border);
+            let anchor_row_shown = !self.vertical_taskbar;
+            if self.layout_available && !self.vertical_taskbar {
+                card = card.child(labeled_row(
                     "row-anchor",
                     t(lang, "settings.anchor").to_string(),
                     IconName::PanelLeft,
                     anchor_control,
                     dim,
                 ));
-        } else if cfg!(windows) && !self.vertical_taskbar {
-            layout_card = layout_card
-                .child(card_divider(dark, scale_factor))
-                .child(disabled_row(
+            } else if anchor_row_shown {
+                card = card.child(disabled_row(
                     "row-anchor",
                     t(lang, "settings.anchor").to_string(),
                     IconName::PanelLeft,
@@ -404,30 +342,31 @@ impl Render for SettingsView {
                     dim,
                     faint,
                 ));
-        }
-        let margin_row = labeled_row(
-            "row-margin",
-            margin_title,
-            if self.vertical_taskbar {
-                IconName::ArrowUp
-            } else {
-                IconName::ArrowLeft
-            },
-            margin_control,
-            dim,
-        );
-        layout_card = layout_card.child(
-            Collapsible::new()
-                .motion_id("margin-row")
-                .open(show_margin)
-                .w_full()
-                .content(
-                    v_flex()
-                        .w_full()
-                        .child(card_divider(dark, scale_factor))
-                        .child(margin_row),
-                ),
-        );
+            }
+            let margin_row = labeled_row(
+                "row-margin",
+                margin_title,
+                if self.vertical_taskbar {
+                    IconName::ArrowUp
+                } else {
+                    IconName::ArrowLeft
+                },
+                margin_control,
+                dim,
+            );
+            let mut margin_content = v_flex().w_full();
+            if anchor_row_shown {
+                margin_content = margin_content.child(card_divider(dark, scale_factor));
+            }
+            margin_content = margin_content.child(margin_row);
+            card.child(
+                Collapsible::new()
+                    .motion_id("margin-row")
+                    .open(show_margin)
+                    .w_full()
+                    .content(margin_content),
+            )
+        };
 
         let prefix_cpu_count = self.prefix_cpu.read(cx).value().chars().count();
         let prefix_mem_count = self.prefix_mem.read(cx).value().chars().count();
@@ -482,7 +421,7 @@ impl Render for SettingsView {
                 ),
         );
 
-        let body = v_flex()
+        let mut body = v_flex()
             .size_full()
             .p_4()
             .gap_3()
@@ -501,14 +440,18 @@ impl Render for SettingsView {
                 IconName::LayoutDashboard,
                 display_card,
                 dim,
-            ))
-            .child(settings_section(
+            ));
+        #[cfg(windows)]
+        {
+            body = body.child(settings_section(
                 "section-layout",
                 t(lang, "settings.layout").to_string(),
                 IconName::PanelBottom,
                 layout_card,
                 dim,
-            ))
+            ));
+        }
+        let body = body
             .child(settings_section(
                 "section-prefixes",
                 t(lang, "settings.prefixes").to_string(),

@@ -7,11 +7,6 @@ pub(crate) fn layout_available() -> bool {
     taskbar_al() == Some(1)
 }
 
-#[cfg(not(windows))]
-pub(crate) fn layout_available() -> bool {
-    false
-}
-
 #[cfg(windows)]
 pub(crate) fn taskbar_is_vertical() -> bool {
     use windows::Win32::UI::Shell::{
@@ -41,11 +36,6 @@ pub(crate) fn taskbar_is_vertical() -> bool {
         return false;
     }
     abd.uEdge == ABE_LEFT || abd.uEdge == ABE_RIGHT
-}
-
-#[cfg(not(windows))]
-pub(crate) fn taskbar_is_vertical() -> bool {
-    false
 }
 
 const SETTINGS_MARGIN: f32 = 16.0;

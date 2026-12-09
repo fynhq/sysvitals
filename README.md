@@ -30,7 +30,7 @@ Use your actual path when installed in `~/Applications`; add `sudo` on permissio
 
 - Click the indicator to open the CPU / memory history chart; click again, click away, or press Esc to close.
 - Right-click for Task Manager (Windows) or Activity Monitor (macOS), Settings, Restart, and Quit.
-- Settings save immediately. Configure language, sampling interval (1/2/3 s; default 2 s), layout, spacing, prefixes, indicator theme, and Windows taskbar anchor/margin; vertical taskbars are supported.
+- Settings save immediately. Configure language, sampling interval (1/2/3 s; default 2 s), layout, prefixes, indicator theme, and Windows taskbar anchor/margin; vertical taskbars are supported.
 - Settings and history follow system appearance and accent color; the Windows indicator theme can be auto, light, or dark.
 - Launch at login is off by default; on macOS the first enable may need approval in **System Settings → General → Login Items & Extensions**.
 - History ranges are 5 minutes, 1 hour, 1 day, and 1 month; data is retained for up to one month, and logs older than 7 days are removed. The copy button — or Ctrl+C on Windows / Cmd+C on macOS — exports the visible range as TSV with a UTF-8 BOM; network rates are live-only. History retention is an advanced `config.toml` setting (`history.retention_days`), not a settings-window control.
@@ -89,7 +89,7 @@ xattr -d -r com.apple.quarantine /Applications/SysVitals.app
 
 - 单击指示器打开 CPU / 内存走势图；再次单击、点击别处或按 Esc 关闭。
 - 右键菜单：任务管理器（Windows）/ 活动监视器（macOS）、设置、重启、退出。
-- 设置即时保存。可配置语言、采样间隔（1/2/3 秒，默认 2 秒）、布局、间距、前缀、指示器主题、Windows 任务栏锚位/边距；支持垂直任务栏。
+- 设置即时保存。可配置语言、采样间隔（1/2/3 秒，默认 2 秒）、布局、前缀、指示器主题、Windows 任务栏锚位/边距；支持垂直任务栏。
 - 设置与走势图跟随系统亮暗与强调色；Windows 指示器主题可选自动/亮色/暗色。
 - 开机自启默认关闭；macOS 首次开启可能需要在“系统设置 → 通用 → 登录项与扩展”中允许。
 - 走势图范围：5 分钟、1 小时、1 天、1 个月，历史最多保留一个月，日志超过 7 天自动清理。复制按钮（或 Windows 的 Ctrl+C / macOS 的 Cmd+C）导出当前可视范围为 TSV（UTF-8 BOM）；网速只实时显示。历史保留天数是 `config.toml` 的高级配置（`history.retention_days`），设置窗不提供入口。

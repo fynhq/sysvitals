@@ -15,10 +15,6 @@ pub const ALLOWED_INTERVAL_MS: [u64; 3] = [1000, 2000, 3000];
 
 pub const DEFAULT_INTERVAL_MS: u64 = 2000;
 
-pub const ALLOWED_ITEM_SPACING_PX: [u32; 5] = [2, 4, 8, 16, 32];
-
-pub const DEFAULT_ITEM_SPACING_PX: u32 = 4;
-
 pub const ALLOWED_LEFT_MARGIN_PX: [u32; 6] = [8, 16, 32, 64, 128, 256];
 
 pub const DEFAULT_LEFT_MARGIN_PX: u32 = 16;
@@ -50,7 +46,6 @@ pub struct DisplayConfig {
     pub show_resources: bool,
     pub show_network: bool,
     pub theme: Theme,
-    pub item_spacing: u32,
     pub dual_row: bool,
     pub prefix: PrefixConfig,
 }
@@ -100,7 +95,6 @@ impl Default for DisplayConfig {
             show_resources: true,
             show_network: true,
             theme: Theme::Auto,
-            item_spacing: DEFAULT_ITEM_SPACING_PX,
             dual_row: true,
             prefix: PrefixConfig::default(),
         }
@@ -189,15 +183,6 @@ impl Config {
             });
         }
 
-        if !ALLOWED_ITEM_SPACING_PX.contains(&self.display.item_spacing) {
-            let old = self.display.item_spacing;
-            self.display.item_spacing = snap_u32(old, &ALLOWED_ITEM_SPACING_PX);
-            issues.push(SanitizeIssue {
-                field: "display.item_spacing",
-                message: format!("snapped to nearest allowed value (was {old})"),
-            });
-        }
-
         for (key, field) in [
             ("cpu", &mut self.display.prefix.cpu),
             ("mem", &mut self.display.prefix.mem),
@@ -249,7 +234,7 @@ impl Config {
     pub fn summary(&self) -> String {
         format!(
             "interval={}ms language={:?} theme={:?} dual_row={} \
-             show_resources={} show_network={} item_spacing={}px anchor={:?} \
+             show_resources={} show_network={} anchor={:?} \
              left_margin={}px auto_start={} retention_days={} \
              prefix_cpu={:?} prefix_mem={:?} prefix_up={:?} prefix_down={:?}",
             self.sample.interval_ms,
@@ -258,7 +243,6 @@ impl Config {
             self.display.dual_row,
             self.display.show_resources,
             self.display.show_network,
-            self.display.item_spacing,
             self.windows.anchor,
             self.windows.left_margin_px,
             self.startup.auto_start,
@@ -523,7 +507,6 @@ mod tests {
         assert_eq!(c.history.retention_days, 30);
         assert!(!c.startup.auto_start);
         assert!(!c.startup.auto_start_explicit);
-        assert_eq!(c.display.item_spacing, DEFAULT_ITEM_SPACING_PX);
         assert_eq!(c.windows.left_margin_px, DEFAULT_LEFT_MARGIN_PX);
     }
 
@@ -600,7 +583,6 @@ mod tests {
             "dual_row=",
             "show_resources=",
             "show_network=",
-            "item_spacing=",
             "anchor=",
             "left_margin=",
             "auto_start=",
@@ -739,37 +721,6 @@ mod tests {
     }
 
     #[test]
-    fn item_spacing_snaps_to_allowed_set() {
-        for v in ALLOWED_ITEM_SPACING_PX {
-            let mut c = Config::default();
-            c.display.item_spacing = v;
-            let issues = c.sanitize();
-            assert_eq!(c.display.item_spacing, v);
-            assert!(issues.iter().all(|i| i.field != "display.item_spacing"));
-        }
-        let mut low = Config::default();
-        low.display.item_spacing = 1;
-        let issues = low.sanitize();
-        assert_eq!(low.display.item_spacing, 2);
-        assert!(issues.iter().any(|i| i.field == "display.item_spacing"));
-
-        let mut mid = Config::default();
-        mid.display.item_spacing = 11;
-        mid.sanitize();
-        assert_eq!(mid.display.item_spacing, 8);
-
-        let mut above = Config::default();
-        above.display.item_spacing = 100;
-        above.sanitize();
-        assert_eq!(above.display.item_spacing, 32);
-
-        let mut tie = Config::default();
-        tie.display.item_spacing = 12;
-        tie.sanitize();
-        assert_eq!(tie.display.item_spacing, 8);
-    }
-
-    #[test]
     fn left_margin_snaps_to_allowed_set() {
         for v in ALLOWED_LEFT_MARGIN_PX {
             let mut c = Config::default();
@@ -866,7 +817,6 @@ mod tests {
 [display]
 language = "zh"
 theme = "Dark"
-item_spacing = 16
 [windows]
 anchor = "Middle"
 [history]
@@ -876,7 +826,6 @@ retention_days = 14
         assert_eq!(cfg.display.language, Language::Zh);
         assert_eq!(cfg.display.theme, Theme::Auto);
         assert_eq!(cfg.windows.anchor, Anchor::Right);
-        assert_eq!(cfg.display.item_spacing, 16);
         assert_eq!(cfg.history.retention_days, 14);
         assert_eq!(issues.len(), 2, "theme and anchor reported");
         assert!(issues.iter().any(|i| i.field == "display.theme"));
@@ -889,6 +838,8 @@ retention_days = 14
 [sample]
 interval_ms = 3000
 cpu_smoothing = 0.6
+[display]
+item_spacing = 16
 [history]
 enabled = false
 retention_days = 14
