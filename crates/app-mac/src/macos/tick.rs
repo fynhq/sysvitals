@@ -43,9 +43,14 @@ pub(crate) fn tick() {
         sampler.sample(now)
     });
 
-    HISTORY_WRITER.with(|slot| {
-        sysvitals_support::record_history_sample(&mut slot.borrow_mut(), &cfg, now, &snapshot);
+    let restart = HISTORY_WRITER.with(|slot| {
+        let mut slot = slot.borrow_mut();
+        sysvitals_support::record_history_sample(&mut slot, &cfg, now, &snapshot);
+        slot.take_restart_request()
     });
+    if restart {
+        restart_self();
+    }
 
     let row = format_frame(&snapshot, &cfg);
     render_indicator(&row, &cfg);

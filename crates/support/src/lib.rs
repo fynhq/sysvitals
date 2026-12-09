@@ -1,5 +1,6 @@
 //! GPUI-free shared helpers for every SysVitals process.
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -74,6 +75,13 @@ fn history_log_fn() -> sysvitals_core::history_writer::LogFn {
     .clone()
 }
 
+// Wake hooks live in the platform layers; the flag rides on the next sample into the writer.
+static HISTORY_RESYNC: AtomicBool = AtomicBool::new(false);
+
+pub fn request_history_resync() {
+    HISTORY_RESYNC.store(true, Ordering::Relaxed);
+}
+
 pub fn record_history_sample(
     slot: &mut sysvitals_core::HistoryWriterSlot,
     cfg: &sysvitals_core::Config,
@@ -83,11 +91,13 @@ pub fn record_history_sample(
     if !slot.has_log() {
         slot.set_log(history_log_fn());
     }
+    let resync = HISTORY_RESYNC.swap(false, Ordering::Relaxed);
     let _ = slot.record(
         now,
         snapshot.cpu_pct,
         snapshot.mem_pct,
         cfg.history.retention_days,
+        resync,
     );
 }
 

@@ -2,6 +2,7 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, SyncSender};
 use std::sync::Arc;
 use std::thread;
@@ -26,6 +27,12 @@ const DROP_LOG_INTERVAL: Duration = Duration::from_secs(60);
 // reach Store would make the jumped sample the prune reference and delete the old history.
 const MAX_FORWARD_SAMPLE_GAP_SECS: i64 = RAW_RETENTION_SECS;
 
+// A missing wake event leaves the guard rejecting every sample; restarting the indicator is
+// equivalent to the user doing it by hand and re-anchors the per-process high-water mark.
+const SKEW_RESTART_STREAK: u32 = 3;
+
+const SKEW_RESTART_RETRY: u32 = 300;
+
 pub type LogFn = Arc<dyn Fn(&str, &str) + Send + Sync + 'static>;
 
 enum RecordOutcome {
@@ -40,12 +47,14 @@ struct HistorySample {
     cpu: f64,
     mem: f64,
     retention_days: u32,
+    resync: bool,
 }
 
 pub struct HistoryWriter {
     tx: Option<SyncSender<HistorySample>>,
     done: Receiver<()>,
     handle: Option<thread::JoinHandle<()>>,
+    restart_requested: Arc<AtomicBool>,
 }
 
 impl HistoryWriter {
@@ -62,17 +71,27 @@ impl HistoryWriter {
     fn spawn_at_with_capacity(log: LogFn, path: PathBuf, capacity: usize) -> std::io::Result<Self> {
         let (tx, rx) = mpsc::sync_channel(capacity);
         let (done_tx, done) = mpsc::sync_channel(1);
+        let restart_requested = Arc::new(AtomicBool::new(false));
+        let worker_restart = Arc::clone(&restart_requested);
         let handle = thread::Builder::new()
             .name("sysvitals-history".to_string())
-            .spawn(move || run(rx, log, path, done_tx))?;
+            .spawn(move || run(rx, log, path, done_tx, worker_restart))?;
         Ok(Self {
             tx: Some(tx),
             done,
             handle: Some(handle),
+            restart_requested,
         })
     }
 
-    fn try_record(&self, ts: i64, cpu: f64, mem: f64, retention_days: u32) -> RecordOutcome {
+    fn try_record(
+        &self,
+        ts: i64,
+        cpu: f64,
+        mem: f64,
+        retention_days: u32,
+        resync: bool,
+    ) -> RecordOutcome {
         let Some(tx) = self.tx.as_ref() else {
             return RecordOutcome::Closed;
         };
@@ -83,6 +102,7 @@ impl HistoryWriter {
                 cpu,
                 mem,
                 retention_days,
+                resync,
             },
         )
     }
@@ -102,11 +122,15 @@ impl HistoryWriter {
         true
     }
 
-    pub fn record(&self, ts: i64, cpu: f64, mem: f64, retention_days: u32) -> bool {
+    pub fn record(&self, ts: i64, cpu: f64, mem: f64, retention_days: u32, resync: bool) -> bool {
         !matches!(
-            self.try_record(ts, cpu, mem, retention_days),
+            self.try_record(ts, cpu, mem, retention_days, resync),
             RecordOutcome::Closed
         )
+    }
+
+    pub fn take_restart_request(&self) -> bool {
+        self.restart_requested.swap(false, Ordering::Relaxed)
     }
 }
 
@@ -170,7 +194,14 @@ impl HistoryWriterSlot {
         drained
     }
 
-    pub fn record(&mut self, ts: i64, cpu: f64, mem: f64, retention_days: u32) -> bool {
+    pub fn record(
+        &mut self,
+        ts: i64,
+        cpu: f64,
+        mem: f64,
+        retention_days: u32,
+        resync: bool,
+    ) -> bool {
         let retry_due = self
             .failed_at
             .is_none_or(|at| at.elapsed() >= SPAWN_RETRY_COOLDOWN);
@@ -202,7 +233,7 @@ impl HistoryWriterSlot {
         let Some(writer) = self.writer.as_ref() else {
             return false;
         };
-        match writer.try_record(ts, cpu, mem, retention_days) {
+        match writer.try_record(ts, cpu, mem, retention_days, resync) {
             RecordOutcome::Queued => true,
             RecordOutcome::Full => {
                 self.dropped_since_log = self.dropped_since_log.saturating_add(1);
@@ -241,6 +272,12 @@ impl HistoryWriterSlot {
                 false
             }
         }
+    }
+
+    pub fn take_restart_request(&self) -> bool {
+        self.writer
+            .as_ref()
+            .is_some_and(|writer| writer.take_restart_request())
     }
 }
 
@@ -399,7 +436,13 @@ fn note_write_failure(
     }
 }
 
-fn run(rx: Receiver<HistorySample>, log: LogFn, path: PathBuf, done: SyncSender<()>) {
+fn run(
+    rx: Receiver<HistorySample>,
+    log: LogFn,
+    path: PathBuf,
+    done: SyncSender<()>,
+    restart_requested: Arc<AtomicBool>,
+) {
     let mut store: Option<Store> = None;
     let mut tick: u32 = 0;
     let mut write_failures: u32 = 0;
@@ -409,11 +452,12 @@ fn run(rx: Receiver<HistorySample>, log: LogFn, path: PathBuf, done: SyncSender<
     let mut quarantine_next = false;
     let mut last_accepted_ts: Option<i64> = None;
     let mut clock_skew_logged = false;
+    let mut skew_streak: u32 = 0;
 
     for msg in rx {
-        if last_accepted_ts
-            .is_some_and(|last| msg.ts > last.saturating_add(MAX_FORWARD_SAMPLE_GAP_SECS))
-        {
+        let forward_jump = last_accepted_ts
+            .is_some_and(|last| msg.ts > last.saturating_add(MAX_FORWARD_SAMPLE_GAP_SECS));
+        if forward_jump && !msg.resync {
             if !clock_skew_logged {
                 clock_skew_logged = true;
                 log(
@@ -424,9 +468,34 @@ fn run(rx: Receiver<HistorySample>, log: LogFn, path: PathBuf, done: SyncSender<
                     ),
                 );
             }
+            skew_streak = skew_streak.saturating_add(1);
+            if skew_streak >= SKEW_RESTART_STREAK
+                && (skew_streak - SKEW_RESTART_STREAK).is_multiple_of(SKEW_RESTART_RETRY)
+            {
+                restart_requested.store(true, Ordering::Relaxed);
+                log(
+                    "WARN",
+                    &format!(
+                        "history paused for {skew_streak} sample(s); requesting an indicator restart to re-anchor the clock guard"
+                    ),
+                );
+            }
             continue;
         }
+        if forward_jump {
+            // A wake event explains the jump: measure from the new wall clock instead of pausing.
+            if let Some(last) = last_accepted_ts.take() {
+                log(
+                    "INFO",
+                    &format!(
+                        "history re-anchored after a system wake; wall clock is {}s past the last sample",
+                        msg.ts.saturating_sub(last)
+                    ),
+                );
+            }
+        }
         clock_skew_logged = false;
+        skew_streak = 0;
         // Keep the high-water mark: a backward clock step must not turn its later correction into
         // a forward jump that pauses history for the rest of the process.
         last_accepted_ts = Some(last_accepted_ts.map_or(msg.ts, |last| last.max(msg.ts)));
@@ -552,6 +621,7 @@ mod tests {
             cpu: 1.0,
             mem: 2.0,
             retention_days: 30,
+            resync: false,
         };
         assert!(matches!(
             try_send_sample(&tx, sample),
@@ -573,6 +643,7 @@ mod tests {
             cpu: 1.0,
             mem: 2.0,
             retention_days: 30,
+            resync: false,
         })
         .unwrap();
         let (log, logs) = capture_log();
@@ -582,6 +653,7 @@ mod tests {
                 tx: Some(tx),
                 done,
                 handle: None,
+                restart_requested: Arc::new(AtomicBool::new(false)),
             }),
             failed_at: None,
             log: Some(log),
@@ -589,12 +661,12 @@ mod tests {
             drop_logged_at: None,
         };
 
-        assert!(slot.record(2, 3.0, 4.0, 30));
+        assert!(slot.record(2, 3.0, 4.0, 30, false));
         assert!(
             slot.writer.is_some(),
             "a full queue must not drop the connection"
         );
-        assert!(slot.record(3, 5.0, 6.0, 30));
+        assert!(slot.record(3, 5.0, 6.0, 30, false));
         let messages = logs.lock().unwrap();
         assert_eq!(messages.len(), 1, "drop reports are rate-limited");
         assert!(messages[0].contains("queue is full"));
@@ -644,7 +716,7 @@ mod tests {
         let mut slot = HistoryWriterSlot::new();
         assert!(!slot.has_log());
         assert!(
-            !slot.record(1_700_000_000, 1.0, 2.0, 30),
+            !slot.record(1_700_000_000, 1.0, 2.0, 30, false),
             "without a stored log there is no writer thread to start"
         );
         let (log, _) = capture_log();
@@ -662,13 +734,13 @@ mod tests {
             HistoryWriter::spawn_at_with_capacity(log_for_test, path.clone(), 1_000).unwrap();
         let base = 1_700_000_040i64;
         let jumped = base + 400 * 86_400;
-        assert!(writer.record(base, 10.0, 20.0, 30));
+        assert!(writer.record(base, 10.0, 20.0, 30, false));
         assert!(
-            writer.record(jumped, 11.0, 21.0, 30),
+            writer.record(jumped, 11.0, 21.0, 30, false),
             "the sample is accepted into the channel and rejected by the worker"
         );
         assert!(
-            writer.record(base + 2, 12.0, 22.0, 30),
+            writer.record(base + 2, 12.0, 22.0, 30, false),
             "a normal sample after the rejected jump must resume history"
         );
 
@@ -721,6 +793,98 @@ mod tests {
     }
 
     #[test]
+    fn a_wake_resync_accepts_the_forward_jump_and_re_anchors() {
+        let dir = temp_history_path("wake-resync");
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("history.db");
+        let (log_for_test, logs) = capture_log();
+        let mut writer =
+            HistoryWriter::spawn_at_with_capacity(log_for_test, path.clone(), 1_000).unwrap();
+        let base = 1_700_000_040i64;
+        let jumped = base + 2 * 86_400;
+        assert!(writer.record(base, 10.0, 20.0, 30, false));
+        assert!(writer.record(jumped, 11.0, 21.0, 30, true));
+        assert!(writer.record(jumped + 2, 12.0, 22.0, 30, false));
+        assert!(writer.shutdown(Duration::from_secs(5)));
+
+        let logged = logs.lock().unwrap();
+        assert!(
+            logged
+                .iter()
+                .any(|line| line.contains("history re-anchored after a system wake")),
+            "the wake event must be logged; logs={logged:?}"
+        );
+        assert!(
+            !logged
+                .iter()
+                .any(|line| line.contains("history sample skipped")),
+            "a wake resync must not trip the forward-jump guard: {logged:?}"
+        );
+        drop(logged);
+
+        let reader = Store::open_read_only(&path).unwrap();
+        let buckets = reader
+            .buckets_offset(jumped - 60, jumped + 60, 60, 0)
+            .unwrap();
+        assert_eq!(buckets.len(), 1, "the post-wake samples must be stored");
+        assert!((buckets[0].cpu - 11.5).abs() < 1e-9);
+
+        drop(reader);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn repeated_rejections_request_a_restart_until_a_normal_sample_arrives() {
+        let dir = temp_history_path("restart-request");
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("history.db");
+        let (log_for_test, logs) = capture_log();
+        let mut writer =
+            HistoryWriter::spawn_at_with_capacity(log_for_test, path.clone(), 1_000).unwrap();
+        let base = 1_700_000_040i64;
+        assert!(writer.record(base, 10.0, 20.0, 30, false));
+        for offset in 0..3u32 {
+            assert!(writer.record(
+                base + (400 + i64::from(offset)) * 86_400,
+                11.0,
+                21.0,
+                30,
+                false
+            ));
+        }
+
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            let requested = logs
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|line| line.contains("requesting an indicator restart"));
+            if requested {
+                break;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "the restart request was not logged in time"
+            );
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(writer.take_restart_request());
+        assert!(
+            !writer.take_restart_request(),
+            "the restart request is consumed once"
+        );
+
+        assert!(writer.record(base + 2, 12.0, 22.0, 30, false));
+        assert!(writer.shutdown(Duration::from_secs(5)));
+        assert!(
+            !writer.take_restart_request(),
+            "an accepted sample must reset the rejection streak"
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn a_backward_clock_step_does_not_pause_its_later_correction() {
         let dir = temp_history_path("backward-skew");
         fs::create_dir_all(&dir).unwrap();
@@ -729,9 +893,9 @@ mod tests {
         let mut writer =
             HistoryWriter::spawn_at_with_capacity(log_for_test, path.clone(), 1_000).unwrap();
         let base = 1_700_000_040i64;
-        assert!(writer.record(base, 10.0, 20.0, 30));
-        assert!(writer.record(base - 400 * 86_400, 5.0, 10.0, 30));
-        assert!(writer.record(base + 2, 12.0, 22.0, 30));
+        assert!(writer.record(base, 10.0, 20.0, 30, false));
+        assert!(writer.record(base - 400 * 86_400, 5.0, 10.0, 30, false));
+        assert!(writer.record(base + 2, 12.0, 22.0, 30, false));
         assert!(writer.shutdown(Duration::from_secs(5)));
         assert!(
             !logs
@@ -759,7 +923,7 @@ mod tests {
             HistoryWriter::spawn_at_with_capacity(log_for_test, path.clone(), 1_000).unwrap();
         let base = 1_700_000_040i64;
         for offset in 0..100i64 {
-            assert!(writer.record(base + offset, 10.0, 20.0, 30));
+            assert!(writer.record(base + offset, 10.0, 20.0, 30, false));
         }
         assert!(
             writer.shutdown(Duration::from_secs(5)),
@@ -888,7 +1052,7 @@ mod tests {
         let (log_for_test, logs) = capture_log();
 
         let mut writer = HistoryWriter::spawn_at(log_for_test, path.clone()).unwrap();
-        assert!(writer.record(1_700_000_000, 10.0, 20.0, 30));
+        assert!(writer.record(1_700_000_000, 10.0, 20.0, 30, false));
 
         let deadline = Instant::now() + Duration::from_secs(5);
         let backup_seen = loop {

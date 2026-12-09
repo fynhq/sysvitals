@@ -230,6 +230,12 @@ pub(crate) fn run() {
         match sentinel {
             Ok(sentinel) => {
                 SENTINEL_HWND.store(sentinel.0 as isize, Ordering::Relaxed);
+                // The returned HPOWERNOTIFY dies with the process; PBT_APMRESUMEAUTOMATIC only
+                // reaches windows registered through this call.
+                let _ = RegisterSuspendResumeNotification(
+                    HANDLE(sentinel.0),
+                    DEVICE_NOTIFY_WINDOW_HANDLE,
+                );
                 let interval_ms = cfg.sample.interval_ms.clamp(500, 5000) as u32;
                 let sample_ok = SetTimer(Some(sentinel), TIMER_SAMPLE, interval_ms, None) != 0;
                 SAMPLE_TIMER_OK.store(sample_ok, Ordering::Relaxed);
@@ -285,6 +291,17 @@ unsafe extern "system" fn sentinel_wndproc(
 ) -> LRESULT {
     if msg == WM_QUERYENDSESSION {
         return LRESULT(1);
+    }
+    if msg == WM_POWERBROADCAST {
+        let event = wparam.0 as u32;
+        if event == PBT_APMRESUMEAUTOMATIC || event == PBT_APMRESUMESUSPEND {
+            sysvitals_support::request_history_resync();
+            log_event(
+                "INFO",
+                "system resumed from sleep; requesting a history re-anchor",
+            );
+        }
+        return DefWindowProcW(hwnd, msg, wparam, lparam);
     }
     if msg == WM_ENDSESSION {
         if wparam.0 != 0 {

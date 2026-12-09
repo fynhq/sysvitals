@@ -75,7 +75,6 @@ pub(crate) fn is_vertical_separator(line: &sysvitals_core::Line) -> bool {
 pub(crate) unsafe fn measure_frame(
     hdc: windows::Win32::Graphics::Gdi::HDC,
     row: &FormattedRow,
-    spacing_px: i32,
     vertical: bool,
     line_pad: i32,
     reserves: Option<&FrameReserves>,
@@ -109,9 +108,6 @@ pub(crate) unsafe fn measure_frame(
             };
             item_slots.push(slot);
             total_w += slot;
-            if i + 1 < row.items.len() {
-                total_w += spacing_px;
-            }
         }
         return FrameMetrics {
             line_h,
@@ -137,7 +133,7 @@ pub(crate) unsafe fn measure_frame(
                 .iter()
                 .map(|l| {
                     if is_vertical_separator(l) {
-                        spacing_px.max(1)
+                        0
                     } else {
                         line_h + line_pad
                     }
@@ -167,7 +163,7 @@ pub(crate) unsafe fn measure_frame(
     let right_reserved: &[String] = reserves.map(|r| r.right_col.as_slice()).unwrap_or(&[]);
     left_col_w = left_col_w.max(reserved_max_width(hdc, left_reserved));
     right_col_w = right_col_w.max(reserved_max_width(hdc, right_reserved));
-    let right_x = left_col_w + spacing_px;
+    let right_x = left_col_w;
     FrameMetrics {
         line_h,
         want_w: right_x + right_col_w,
@@ -202,11 +198,9 @@ pub(crate) unsafe fn resize_overlay(
     hwnd: HWND,
     row: &FormattedRow,
     vertical: bool,
-    cfg: &Config,
     reserves: &FrameReserves,
 ) {
     let dpi = overlay_dpi(hwnd);
-    let spacing_px = cfg.display.item_spacing as i32;
     let line_pad = scale_px(FRAME_LINE_PAD_PX, dpi);
     let hdc = GetDC(Some(hwnd));
     if hdc.is_invalid() {
@@ -218,7 +212,7 @@ pub(crate) unsafe fn resize_overlay(
     }
     let font = make_font_for(dpi, vertical);
     let old = SelectObject(hdc, font.into());
-    let m = measure_frame(hdc, row, spacing_px, vertical, line_pad, Some(reserves));
+    let m = measure_frame(hdc, row, vertical, line_pad, Some(reserves));
     SelectObject(hdc, old);
     let _ = DeleteObject(font.into());
     let _ = ReleaseDC(Some(hwnd), hdc);
@@ -256,9 +250,14 @@ pub(crate) unsafe fn sample_tick() {
     });
     LAST_SNAPSHOT.with(|s| *s.borrow_mut() = Some(snapshot));
     let cfg = config_arc();
-    HISTORY_WRITER.with(|slot| {
-        sysvitals_support::record_history_sample(&mut slot.borrow_mut(), &cfg, now, &snapshot);
+    let restart = HISTORY_WRITER.with(|slot| {
+        let mut slot = slot.borrow_mut();
+        sysvitals_support::record_history_sample(&mut slot, &cfg, now, &snapshot);
+        slot.take_restart_request()
     });
+    if restart {
+        restart_self();
+    }
     unsafe { relayout_all_with(&cfg) };
 }
 
@@ -301,7 +300,7 @@ pub(crate) unsafe fn relayout_overlay_with(hwnd: HWND, cfg: &Config) {
         format_frame(&snapshot, cfg)
     };
     let reserves = frame_reserves(&row, cfg, ov.vertical);
-    resize_overlay(hwnd, &row, ov.vertical, cfg, &reserves);
+    resize_overlay(hwnd, &row, ov.vertical, &reserves);
     apply_position(hwnd, cfg);
     if !IsWindowVisible(hwnd).as_bool() {
         set_overlay_needs_render(hwnd, true);
@@ -318,7 +317,6 @@ pub(crate) unsafe fn draw_frame(
     height: i32,
     row: &FormattedRow,
     vertical: bool,
-    spacing_px: i32,
     pad: i32,
     text_rgb: (u32, u32, u32),
     font_height: i32,
@@ -385,14 +383,7 @@ pub(crate) unsafe fn draw_frame(
         *ss_px.add(i) = 0;
     }
 
-    let fm = measure_frame(
-        mem_dc,
-        row,
-        spacing_px * SS,
-        vertical,
-        line_pad * SS,
-        reserves,
-    );
+    let fm = measure_frame(mem_dc, row, vertical, line_pad * SS, reserves);
     let ss_line_h = sh / row.lines.len().max(1) as i32;
     let mut tops: Vec<(i32, i32)> = Vec::with_capacity(row.lines.len());
     if fm.line_heights.is_empty() {
@@ -410,9 +401,7 @@ pub(crate) unsafe fn draw_frame(
     for (i, line) in row.lines.iter().enumerate() {
         let (top, bottom) = tops.get(i).copied().unwrap_or((0, sh));
         if let Some(ref item_slots) = fm.item_slots {
-            let gap = spacing_px * SS;
-            let total_w: i32 =
-                item_slots.iter().sum::<i32>() + gap * (row.items.len().saturating_sub(1) as i32);
+            let total_w: i32 = item_slots.iter().sum();
             let mut x = (sw - total_w) / 2;
             for (j, item) in row.items.iter().enumerate() {
                 let mut rc = RECT {
@@ -433,7 +422,7 @@ pub(crate) unsafe fn draw_frame(
                     &mut rc,
                     DT_SINGLELINE | align | DT_VCENTER | DT_NOPREFIX,
                 );
-                x += item_slots[j] + gap;
+                x += item_slots[j];
             }
         } else if let Some(right_x) = fm.right_x {
             let mut left_rc = RECT {
@@ -560,7 +549,6 @@ pub(crate) unsafe fn render_layered(
         h,
         row,
         vertical,
-        cfg.display.item_spacing as i32,
         content_offset,
         indicator_text_rgb(cfg),
         effective_font_height(dpi, vertical),
@@ -693,7 +681,6 @@ mod tests {
                 height,
                 row,
                 vertical,
-                8,
                 6,
                 (255, 255, 255),
                 font_height,
@@ -722,7 +709,7 @@ mod tests {
             assert!(!dc.is_invalid(), "the test needs a screen DC");
             let font = create_font(font_height, font_weight, &face);
             let old = SelectObject(dc, font.into());
-            let metrics = measure_frame(dc, row, 8, false, 2, reserves);
+            let metrics = measure_frame(dc, row, false, 2, reserves);
             SelectObject(dc, old);
             let _ = DeleteObject(font.into());
             let _ = ReleaseDC(None, dc);
@@ -881,7 +868,6 @@ mod tests {
                 32,
                 &row,
                 false,
-                8,
                 6,
                 (255, 255, 255),
                 font_height,

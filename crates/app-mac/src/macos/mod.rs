@@ -31,11 +31,12 @@ use objc2_app_kit::{
     NSAttributedStringNSStringDrawing, NSButtonCell, NSCellImagePosition, NSCellStyleMask,
     NSEventMask, NSEventModifierFlags, NSEventType, NSFont, NSFontAttributeName,
     NSFontWeightSemibold, NSImage, NSImageScaling, NSMenu, NSMenuItem, NSScreen, NSStatusBar,
-    NSStatusBarButton, NSStatusItem, NSVariableStatusItemLength, NSView,
+    NSStatusBarButton, NSStatusItem, NSVariableStatusItemLength, NSView, NSWorkspace,
+    NSWorkspaceDidWakeNotification,
 };
 use objc2_foundation::{
-    NSAttributedString, NSDictionary, NSNotification, NSObject, NSObjectProtocol, NSPoint, NSRect,
-    NSRunLoop, NSRunLoopCommonModes, NSSize, NSString, NSTimer,
+    NSAttributedString, NSDictionary, NSNotification, NSNotificationCenter, NSObject,
+    NSObjectProtocol, NSPoint, NSRect, NSRunLoop, NSRunLoopCommonModes, NSSize, NSString, NSTimer,
 };
 
 use sysvitals_core::format::{
@@ -373,6 +374,15 @@ define_class!(
     // own; the only requirement is main-thread confinement, which the
     // `MainThreadOnly` thread kind above provides.
     unsafe impl NSApplicationDelegate for ActionHandler {
+        #[unsafe(method(applicationDidWake:))]
+        fn application_did_wake(&self, _notification: &NSNotification) {
+            sysvitals_support::request_history_resync();
+            log_event(
+                "INFO",
+                "system woke from sleep; requesting a history re-anchor",
+            );
+        }
+
         #[unsafe(method(applicationWillTerminate:))]
         fn application_will_terminate(&self, _notification: &NSNotification) {
             close_children();
@@ -438,6 +448,20 @@ pub(crate) fn run() {
 
         // Keep the action handler alive for the process lifetime; it is the context-menu action target.
         app.setDelegate(Some(ProtocolObject::from_ref(&*handler)));
+
+        // SAFETY: the selector exists on the handler class and the workspace posts wake
+        // notifications on the main thread; the handler stays alive in ACTION_HANDLER.
+        unsafe {
+            let workspace = NSWorkspace::sharedWorkspace();
+            let center: Retained<NSNotificationCenter> = workspace.notificationCenter();
+            let _: () = msg_send![
+                &*center,
+                addObserver: &*handler,
+                selector: sel!(applicationDidWake:),
+                name: NSWorkspaceDidWakeNotification,
+                object: std::ptr::null::<AnyObject>()
+            ];
+        }
 
         ACTION_HANDLER.with(|h| *h.borrow_mut() = Some(handler));
 
