@@ -194,7 +194,7 @@ async fn open_settings_window(
         };
 
         let window_bounds =
-            settings_window_bounds(anchor.as_ref(), monitor, size(px(400.), px(740.)), cx);
+            settings_window_bounds(anchor.as_ref(), monitor, size(px(400.), px(680.)), cx);
         let initial_size = window_bounds.get_bounds().size;
         let window_options = WindowOptions {
             window_bounds: Some(window_bounds),

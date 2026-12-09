@@ -97,14 +97,14 @@ mod tests {
 
     #[test]
     fn a_short_work_area_shrinks_the_settings_window() {
-        let fitted = fit_window_size(size(px(400.0), px(740.0)), work(1280.0, 600.0));
+        let fitted = fit_window_size(size(px(400.0), px(680.0)), work(1280.0, 600.0));
         assert_eq!(f32::from(fitted.width), 400.0);
         assert_eq!(f32::from(fitted.height), 568.0);
     }
 
     #[test]
     fn centering_keeps_the_window_inside_the_work_area() {
-        let bounds = centered_on_work(work(1280.0, 600.0), size(px(400.0), px(740.0)));
+        let bounds = centered_on_work(work(1280.0, 600.0), size(px(400.0), px(680.0)));
         let WindowBounds::Windowed(bounds) = bounds else {
             panic!("the settings window is always windowed");
         };
