@@ -17,7 +17,7 @@ BEGIN
     BEGIN
         BLOCK "000004b0"
         BEGIN
-            VALUE "FileDescription", "SysVitals — lightweight system monitor"
+            VALUE "FileDescription", "SysVitals"
             VALUE "FileVersion", APP_VERSION
             VALUE "LegalCopyright", "MIT License"
             VALUE "ProductName", "SysVitals"
