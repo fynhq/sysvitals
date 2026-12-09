@@ -146,6 +146,7 @@ pub(crate) fn switch_row(
     control_row(id, title, icon, control, dim, false)
 }
 
+#[cfg(windows)]
 pub(crate) fn disabled_row(
     id: &'static str,
     title: String,

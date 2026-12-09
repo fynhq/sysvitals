@@ -421,7 +421,7 @@ impl Render for SettingsView {
                 ),
         );
 
-        let mut body = v_flex()
+        let body = v_flex()
             .size_full()
             .p_4()
             .gap_3()
@@ -442,15 +442,13 @@ impl Render for SettingsView {
                 dim,
             ));
         #[cfg(windows)]
-        {
-            body = body.child(settings_section(
-                "section-layout",
-                t(lang, "settings.layout").to_string(),
-                IconName::PanelBottom,
-                layout_card,
-                dim,
-            ));
-        }
+        let body = body.child(settings_section(
+            "section-layout",
+            t(lang, "settings.layout").to_string(),
+            IconName::PanelBottom,
+            layout_card,
+            dim,
+        ));
         let body = body
             .child(settings_section(
                 "section-prefixes",
