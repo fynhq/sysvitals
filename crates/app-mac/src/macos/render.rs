@@ -14,13 +14,22 @@ pub(crate) struct StatusImage {
     pub(crate) width: f64,
 }
 
+pub(crate) struct Run {
+    pub(crate) attr: Retained<NSAttributedString>,
+    pub(crate) w: f64,
+}
+
+pub(crate) struct CellRuns {
+    pub(crate) label: Option<Run>,
+    pub(crate) value: Run,
+    pub(crate) value_w: f64,
+    pub(crate) w: f64,
+    pub(crate) h: f64,
+}
+
 pub(crate) struct RowRun {
-    pub(crate) la: Retained<NSAttributedString>,
-    pub(crate) lw: f64,
-    pub(crate) lh: f64,
-    pub(crate) ra: Option<Retained<NSAttributedString>>,
-    pub(crate) rw: f64,
-    pub(crate) rh: f64,
+    pub(crate) left: CellRuns,
+    pub(crate) right: Option<CellRuns>,
 }
 
 pub(crate) fn make_run(
@@ -38,40 +47,109 @@ pub(crate) fn make_run(
     (attr, sz.width, sz.height)
 }
 
+pub(crate) fn mono_font(size: f64) -> Retained<NSFont> {
+    // SAFETY: `NSFontWeightRegular` is an AppKit extern static; reading it
+    // is unsafe, matching `NSFontWeightSemibold` in `dual_row_font`.
+    let weight = unsafe { NSFontWeightRegular };
+    NSFont::monospacedSystemFontOfSize_weight(size, weight)
+}
+
+// Splits a cell into a monospaced prefix run and a system-font value run;
+// the joining space rides on the prefix run so both widths stay stable.
+pub(crate) fn build_cell(
+    text: &str,
+    prefix: &str,
+    ui: &Retained<NSFont>,
+    mono: &Retained<NSFont>,
+) -> CellRuns {
+    let (label, value_text) = split_cell(text, prefix);
+    let value_empty = value_text.is_empty();
+    let (value_attr, value_w, value_h) = make_run(&value_text, ui);
+    let value = Run {
+        attr: value_attr,
+        w: value_w,
+    };
+    if label.is_empty() {
+        return CellRuns {
+            label: None,
+            value,
+            value_w,
+            w: value_w,
+            h: value_h,
+        };
+    }
+    let label_text = if value_empty {
+        label
+    } else {
+        format!("{label} ")
+    };
+    let (label_attr, label_w, label_h) = make_run(&label_text, mono);
+    CellRuns {
+        label: Some(Run {
+            attr: label_attr,
+            w: label_w,
+        }),
+        value,
+        value_w,
+        w: label_w + value_w,
+        h: label_h.max(value_h),
+    }
+}
+
 pub(crate) fn layout_dual(
     row: &FormattedRow,
+    cfg: &Config,
     font: &Retained<NSFont>,
+    mono: &Retained<NSFont>,
 ) -> (Vec<RowRun>, f64, f64, f64) {
+    let (left_metrics, right_metrics) = column_metrics(cfg);
     let mut runs: Vec<RowRun> = Vec::with_capacity(row.lines.len());
-    for line in &row.lines {
-        let (la, lw, lh) = make_run(line.left.trim_end(), font);
-        let (ra, rw, rh) = if line.right.is_empty() {
-            (None, 0.0, 0.0)
+    for (i, line) in row.lines.iter().enumerate() {
+        let prefix = left_metrics
+            .get(i)
+            .map(|m| metric_prefix(*m, cfg))
+            .unwrap_or("");
+        let left = build_cell(&line.left, prefix, font, mono);
+        let right = if line.right.is_empty() {
+            None
         } else {
-            let (a, w, h) = make_run(line.right.trim_end(), font);
-            (Some(a), w, h)
+            let prefix = right_metrics
+                .get(i)
+                .map(|m| metric_prefix(*m, cfg))
+                .unwrap_or("");
+            Some(build_cell(&line.right, prefix, font, mono))
         };
-        runs.push(RowRun {
-            la,
-            lw,
-            lh,
-            ra,
-            rw,
-            rh,
-        });
+        runs.push(RowRun { left, right });
     }
-    let left_w = runs.iter().map(|r| r.lw).fold(0f64, f64::max);
-    let right_w = runs.iter().map(|r| r.rw).fold(0f64, f64::max);
-    let line_h = runs.iter().map(|r| r.lh.max(r.rh)).fold(0f64, f64::max);
+    let left_w = runs.iter().map(|r| r.left.w).fold(0f64, f64::max);
+    let right_w = runs
+        .iter()
+        .map(|r| r.right.as_ref().map(|c| c.w).unwrap_or(0.0))
+        .fold(0f64, f64::max);
+    let line_h = runs
+        .iter()
+        .map(|r| r.left.h.max(r.right.as_ref().map(|c| c.h).unwrap_or(0.0)))
+        .fold(0f64, f64::max);
     (runs, left_w, right_w, line_h)
 }
 
-pub(crate) fn metric_reserve(metric: Metric, cfg: &Config, font: &Retained<NSFont>) -> f64 {
+pub(crate) fn metric_reserve(
+    metric: Metric,
+    cfg: &Config,
+    font: &Retained<NSFont>,
+    mono: &Retained<NSFont>,
+) -> f64 {
     let value = match metric {
         Metric::Cpu | Metric::Mem => PERCENT_RESERVE,
         Metric::Up | Metric::Down => RATE_RESERVE,
     };
-    make_run(&join_prefix(metric_prefix(metric, cfg), value), font).1
+    build_cell(
+        &join_prefix(metric_prefix(metric, cfg), value),
+        metric_prefix(metric, cfg),
+        font,
+        mono,
+    )
+    .w
 }
 
 pub(crate) fn split_cell(text: &str, prefix: &str) -> (String, String) {
@@ -84,10 +162,15 @@ pub(crate) fn split_cell(text: &str, prefix: &str) -> (String, String) {
     (String::new(), text.to_string())
 }
 
-pub(crate) fn column_reserve(metrics: &[Metric], cfg: &Config, font: &Retained<NSFont>) -> f64 {
+pub(crate) fn column_reserve(
+    metrics: &[Metric],
+    cfg: &Config,
+    font: &Retained<NSFont>,
+    mono: &Retained<NSFont>,
+) -> f64 {
     metrics
         .iter()
-        .map(|m| metric_reserve(*m, cfg, font))
+        .map(|m| metric_reserve(*m, cfg, font, mono))
         .fold(0f64, f64::max)
 }
 
@@ -121,6 +204,7 @@ pub(crate) fn render_indicator(row: &FormattedRow, cfg: &Config) {
     } else {
         base
     };
+    let mut mono = mono_font(font.pointSize());
     let requested_size = font.pointSize();
 
     let mut items: Vec<DrawItem> = Vec::new();
@@ -133,7 +217,7 @@ pub(crate) fn render_indicator(row: &FormattedRow, cfg: &Config) {
             texts.push(line.left.clone());
             texts.push(line.right.clone());
         }
-        let (mut runs, mut left_w, mut right_w, mut line_h) = layout_dual(row, &font);
+        let (mut runs, mut left_w, mut right_w, mut line_h) = layout_dual(row, cfg, &font, &mono);
         let n = runs.len() as f64;
         line_step = line_h;
         let mut block_h = line_h + line_step * (n - 1.0).max(0.0);
@@ -152,7 +236,8 @@ pub(crate) fn render_indicator(row: &FormattedRow, cfg: &Config) {
                 break;
             }
             font = dual_row_font(target);
-            let laid = layout_dual(row, &font);
+            mono = mono_font(target);
+            let laid = layout_dual(row, cfg, &font, &mono);
             runs = laid.0;
             left_w = laid.1;
             right_w = laid.2;
@@ -184,41 +269,44 @@ pub(crate) fn render_indicator(row: &FormattedRow, cfg: &Config) {
             );
         }
         let y0 = ((img_h - block_h) / 2.0).max(0.0);
-        let left_slot = column_reserve(&left_metrics, cfg, &font).max(left_w);
-        let right_slot = column_reserve(&right_metrics, cfg, &font).max(right_w);
-        let has_right = runs.iter().any(|r| r.ra.is_some());
+        let left_slot = column_reserve(&left_metrics, cfg, &font, &mono).max(left_w);
+        let right_slot = column_reserve(&right_metrics, cfg, &font, &mono).max(right_w);
+        let has_right = runs.iter().any(|r| r.right.is_some());
         width = left_slot + (if has_right { right_slot } else { 0.0 });
         let right_x = left_slot;
         for (i, r) in runs.iter().enumerate() {
             let y = y0 + line_step * i as f64;
-            items.push(DrawItem {
-                attr: r.la.clone(),
-                x: 0.0,
-                y,
-            });
-            if r.ra.is_some() {
-                let line = &row.lines[i];
-                let prefix = right_metrics
-                    .get(i)
-                    .map(|m| metric_prefix(*m, cfg))
-                    .unwrap_or("");
-                let (label, value) = split_cell(&line.right, prefix);
-                if !label.is_empty() {
-                    let (attr, _, _) = make_run(&label, &font);
+            if let Some(label) = &r.left.label {
+                items.push(DrawItem {
+                    attr: label.attr.clone(),
+                    x: 0.0,
+                    y,
+                });
+                items.push(DrawItem {
+                    attr: r.left.value.attr.clone(),
+                    x: label.w,
+                    y,
+                });
+            } else {
+                items.push(DrawItem {
+                    attr: r.left.value.attr.clone(),
+                    x: 0.0,
+                    y,
+                });
+            }
+            if let Some(cell) = &r.right {
+                if let Some(label) = &cell.label {
                     items.push(DrawItem {
-                        attr,
+                        attr: label.attr.clone(),
                         x: right_x,
                         y,
                     });
                 }
-                if !value.is_empty() {
-                    let (attr, value_w, _) = make_run(&value, &font);
-                    items.push(DrawItem {
-                        attr,
-                        x: width - value_w,
-                        y,
-                    });
-                }
+                items.push(DrawItem {
+                    attr: cell.value.attr.clone(),
+                    x: width - cell.value_w,
+                    y,
+                });
             }
         }
     } else {
@@ -239,29 +327,56 @@ pub(crate) fn render_indicator(row: &FormattedRow, cfg: &Config) {
             return;
         }
         let metrics = visible_metrics(cfg);
+        let prefixes: Vec<&str> = if metrics.len() == parts.len() {
+            metrics.iter().map(|m| metric_prefix(*m, cfg)).collect()
+        } else {
+            Vec::new()
+        };
         let mut slots: Vec<f64> = metrics
             .iter()
-            .map(|m| metric_reserve(*m, cfg, &font))
+            .map(|m| metric_reserve(*m, cfg, &font, &mono))
             .collect();
         if slots.len() != parts.len() {
             slots = parts
                 .iter()
-                .map(|p| make_run(p.trim_end(), &font).1)
+                .enumerate()
+                .map(|(i, p)| {
+                    let prefix = prefixes.get(i).copied().unwrap_or("");
+                    build_cell(p.trim_end(), prefix, &font, &mono).w
+                })
                 .collect();
         }
         let count = parts.len();
         let mut slot_start = 0.0;
         for (i, part) in parts.into_iter().enumerate() {
-            let (attr, w, h) = make_run(part.trim_end(), &font);
+            let prefix = prefixes.get(i).copied().unwrap_or("");
+            let cell = build_cell(part.trim_end(), prefix, &font, &mono);
             texts.push(part);
-            let slot = slots.get(i).copied().unwrap_or(w).max(w);
+            let slot = slots.get(i).copied().unwrap_or(cell.w).max(cell.w);
             let x = if count > 1 && i + 1 == count {
-                slot_start + slot - w
+                slot_start + slot - cell.w
             } else {
                 slot_start
             };
-            let y = ((img_h - h) / 2.0).max(0.0);
-            items.push(DrawItem { attr, x, y });
+            let y = ((img_h - cell.h) / 2.0).max(0.0);
+            if let Some(label) = &cell.label {
+                items.push(DrawItem {
+                    attr: label.attr.clone(),
+                    x,
+                    y,
+                });
+                items.push(DrawItem {
+                    attr: cell.value.attr.clone(),
+                    x: x + label.w,
+                    y,
+                });
+            } else {
+                items.push(DrawItem {
+                    attr: cell.value.attr.clone(),
+                    x,
+                    y,
+                });
+            }
             slot_start += slot;
         }
         width = slot_start;

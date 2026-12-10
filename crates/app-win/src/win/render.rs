@@ -29,6 +29,76 @@ impl FrameReserves {
     }
 }
 
+// Configured prefixes per cell, used to split every cell back into a
+// monospaced prefix run and a system-font value run at measure/draw time.
+#[derive(Default)]
+pub(crate) struct CellPrefixes {
+    items: Vec<String>,
+    left_col: Vec<String>,
+    right_col: Vec<String>,
+    labels: Vec<String>,
+}
+
+pub(crate) fn cell_prefixes(row: &FormattedRow, cfg: &Config, vertical: bool) -> CellPrefixes {
+    if vertical {
+        let labels = visible_metrics(cfg)
+            .iter()
+            .map(|m| metric_prefix(*m, cfg).to_string())
+            .filter(|prefix| !prefix.is_empty())
+            .collect();
+        return CellPrefixes {
+            labels,
+            ..Default::default()
+        };
+    }
+    if !row.items.is_empty() {
+        let metrics = visible_metrics(cfg);
+        if metrics.len() != row.items.len() {
+            return CellPrefixes::default();
+        }
+        return CellPrefixes {
+            items: metrics
+                .iter()
+                .map(|m| metric_prefix(*m, cfg).to_string())
+                .collect(),
+            ..Default::default()
+        };
+    }
+    if row.lines.len() > 1 {
+        let (left_metrics, right_metrics) = column_metrics(cfg);
+        let line_prefix = |metrics: &[Metric], index: usize| {
+            metrics
+                .get(index)
+                .map(|m| metric_prefix(*m, cfg).to_string())
+                .unwrap_or_default()
+        };
+        return CellPrefixes {
+            left_col: (0..row.lines.len())
+                .map(|i| line_prefix(&left_metrics, i))
+                .collect(),
+            right_col: (0..row.lines.len())
+                .map(|i| line_prefix(&right_metrics, i))
+                .collect(),
+            ..Default::default()
+        };
+    }
+    CellPrefixes::default()
+}
+
+// Splits a formatted cell into its configured prefix and value; the empty
+// value case covers label-only lines in the vertical layout.
+fn split_cell<'a>(text: &'a str, prefix: &'a str) -> Option<(&'a str, &'a str)> {
+    if prefix.is_empty() {
+        return None;
+    }
+    let rest = text.strip_prefix(prefix)?;
+    if rest.is_empty() {
+        return Some((prefix, ""));
+    }
+    let value = rest.strip_prefix(' ')?.trim_start_matches(' ');
+    Some((prefix, value))
+}
+
 fn reserve_string(metric: Metric, cfg: &Config) -> String {
     let value = match metric {
         Metric::Cpu | Metric::Mem => PERCENT_RESERVE,
@@ -72,39 +142,158 @@ pub(crate) fn is_vertical_separator(line: &sysvitals_core::Line) -> bool {
     line.left.is_empty() && line.right.is_empty()
 }
 
+pub(crate) unsafe fn measure_text(hdc: HDC, font: HFONT, text: &str) -> (i32, i32) {
+    let old = SelectObject(hdc, font.into());
+    let mut rc = RECT::default();
+    let mut buf = utf16(text);
+    DrawTextW(
+        hdc,
+        &mut buf,
+        &mut rc,
+        DT_CALCRECT | DT_SINGLELINE | DT_NOPREFIX,
+    );
+    SelectObject(hdc, old);
+    (rc.right - rc.left, rc.bottom - rc.top)
+}
+
+unsafe fn font_metrics(hdc: HDC, font: HFONT) -> TEXTMETRICW {
+    let old = SelectObject(hdc, font.into());
+    let mut tm = TEXTMETRICW::default();
+    let _ = GetTextMetricsW(hdc, &mut tm);
+    SelectObject(hdc, old);
+    tm
+}
+
+// DrawText drops trailing spaces from DT_CALCRECT, so the joining space
+// width must come from the unclipped extent instead.
+unsafe fn text_advance(hdc: HDC, font: HFONT, text: &str) -> i32 {
+    let old = SelectObject(hdc, font.into());
+    let buf: Vec<u16> = text.encode_utf16().collect();
+    let mut size = SIZE::default();
+    let _ = GetTextExtentPoint32W(hdc, &buf, &mut size);
+    SelectObject(hdc, old);
+    size.cx
+}
+
+unsafe fn draw_run(hdc: HDC, font: HFONT, text: &str, left: i32, top: i32) {
+    SelectObject(hdc, font.into());
+    let mut rc = RECT {
+        left,
+        top,
+        right: left + 8000,
+        bottom: top + 800,
+    };
+    let mut buf = utf16(text);
+    DrawTextW(
+        hdc,
+        &mut buf,
+        &mut rc,
+        DT_SINGLELINE | DT_LEFT | DT_NOPREFIX,
+    );
+}
+
+// Draws one cell as a monospaced prefix run plus a system-font value run on
+// a shared baseline; returns false when the cell has no matching prefix and
+// must be drawn in a single font by the caller.
+#[allow(clippy::too_many_arguments)]
+unsafe fn draw_cell_runs(
+    hdc: HDC,
+    ui: HFONT,
+    ui_metrics: &TEXTMETRICW,
+    mono: HFONT,
+    mono_metrics: &TEXTMETRICW,
+    max_ascent: i32,
+    max_descent: i32,
+    text: &str,
+    prefix: &str,
+    left: i32,
+    right: i32,
+    top: i32,
+    bottom: i32,
+    align: DRAW_TEXT_FORMAT,
+) -> bool {
+    let Some((label, value)) = split_cell(text, prefix) else {
+        return false;
+    };
+    let label_w = measure_text(hdc, mono, label).0;
+    let (space_w, value_w) = if value.is_empty() {
+        (0, 0)
+    } else {
+        (text_advance(hdc, mono, " "), measure_text(hdc, ui, value).0)
+    };
+    let total = label_w + space_w + value_w;
+    let x = if align == DT_RIGHT {
+        right - total
+    } else if align == DT_CENTER {
+        left + (right - left - total) / 2
+    } else {
+        left
+    };
+    let box_top = top + (bottom - top - (max_ascent + max_descent)) / 2;
+    draw_run(
+        hdc,
+        mono,
+        label,
+        x,
+        box_top + (max_ascent - mono_metrics.tmAscent),
+    );
+    if !value.is_empty() {
+        draw_run(
+            hdc,
+            ui,
+            value,
+            x + label_w + space_w,
+            box_top + (max_ascent - ui_metrics.tmAscent),
+        );
+    }
+    true
+}
+
+#[allow(clippy::too_many_arguments)]
 pub(crate) unsafe fn measure_frame(
-    hdc: windows::Win32::Graphics::Gdi::HDC,
+    hdc: HDC,
     row: &FormattedRow,
     vertical: bool,
     line_pad: i32,
     reserves: Option<&FrameReserves>,
+    prefixes: &CellPrefixes,
+    ui: HFONT,
+    mono: HFONT,
 ) -> FrameMetrics {
     let multi_line = row.lines.len() > 1;
     let has_right_col = row.lines.iter().any(|l| !l.right.is_empty());
     let mut line_h = 0i32;
-    let mut text_w = |text: &str| -> i32 {
-        let mut rc = RECT::default();
-        let mut buf = utf16(text);
-        DrawTextW(
-            hdc,
-            &mut buf,
-            &mut rc,
-            DT_CALCRECT | DT_SINGLELINE | DT_NOPREFIX,
-        );
-        line_h = line_h.max(rc.bottom - rc.top);
-        rc.right - rc.left
+    let mut text_w = |text: &str, prefix: &str| -> i32 {
+        match split_cell(text, prefix) {
+            Some((label, value)) => {
+                let (label_w, label_h) = measure_text(hdc, mono, label);
+                line_h = line_h.max(label_h);
+                if value.is_empty() {
+                    return label_w;
+                }
+                let (value_w, value_h) = measure_text(hdc, ui, value);
+                line_h = line_h.max(value_h);
+                label_w + text_advance(hdc, mono, " ") + value_w
+            }
+            None => {
+                let (width, height) = measure_text(hdc, ui, text);
+                line_h = line_h.max(height);
+                width
+            }
+        }
     };
 
     if !row.items.is_empty() && !multi_line {
         let mut item_slots = Vec::with_capacity(row.items.len());
         let mut total_w = 0i32;
         for (i, item) in row.items.iter().enumerate() {
+            let prefix = prefixes.items.get(i).map(String::as_str).unwrap_or("");
             let slot = match reserves
                 .and_then(|r| r.items.as_ref())
                 .and_then(|v| v.get(i))
             {
-                Some(reserve) => text_w(item).max(reserved_width(hdc, reserve)),
-                None => text_w(item),
+                Some(reserve) => text_w(item, prefix).max(text_w(reserve, prefix)),
+                None => text_w(item, prefix),
             };
             item_slots.push(slot);
             total_w += slot;
@@ -121,12 +310,24 @@ pub(crate) unsafe fn measure_frame(
 
     if !multi_line || !has_right_col {
         let mut want_w = 0i32;
-        for line in &row.lines {
-            want_w = want_w.max(text_w(&line.render()));
+        for (i, line) in row.lines.iter().enumerate() {
+            let prefix = if vertical {
+                if prefixes.labels.iter().any(|label| label == &line.left) {
+                    line.left.as_str()
+                } else {
+                    ""
+                }
+            } else {
+                prefixes.left_col.get(i).map(String::as_str).unwrap_or("")
+            };
+            want_w = want_w.max(text_w(&line.render(), prefix));
         }
         if multi_line && !vertical {
             let reserved: &[String] = reserves.map(|r| r.left_col.as_slice()).unwrap_or(&[]);
-            want_w = want_w.max(reserved_max_width(hdc, reserved));
+            for (i, reserve) in reserved.iter().enumerate() {
+                let prefix = prefixes.left_col.get(i).map(String::as_str).unwrap_or("");
+                want_w = want_w.max(text_w(reserve, prefix));
+            }
         }
         let line_heights: Vec<i32> = if vertical {
             row.lines
@@ -153,16 +354,24 @@ pub(crate) unsafe fn measure_frame(
     }
     let mut left_col_w = 0i32;
     let mut right_col_w = 0i32;
-    for line in &row.lines {
-        left_col_w = left_col_w.max(text_w(&line.left));
+    for (i, line) in row.lines.iter().enumerate() {
+        let prefix = prefixes.left_col.get(i).map(String::as_str).unwrap_or("");
+        left_col_w = left_col_w.max(text_w(&line.left, prefix));
         if !line.right.is_empty() {
-            right_col_w = right_col_w.max(text_w(&line.right));
+            let prefix = prefixes.right_col.get(i).map(String::as_str).unwrap_or("");
+            right_col_w = right_col_w.max(text_w(&line.right, prefix));
         }
     }
     let left_reserved: &[String] = reserves.map(|r| r.left_col.as_slice()).unwrap_or(&[]);
     let right_reserved: &[String] = reserves.map(|r| r.right_col.as_slice()).unwrap_or(&[]);
-    left_col_w = left_col_w.max(reserved_max_width(hdc, left_reserved));
-    right_col_w = right_col_w.max(reserved_max_width(hdc, right_reserved));
+    for (i, reserve) in left_reserved.iter().enumerate() {
+        let prefix = prefixes.left_col.get(i).map(String::as_str).unwrap_or("");
+        left_col_w = left_col_w.max(text_w(reserve, prefix));
+    }
+    for (i, reserve) in right_reserved.iter().enumerate() {
+        let prefix = prefixes.right_col.get(i).map(String::as_str).unwrap_or("");
+        right_col_w = right_col_w.max(text_w(reserve, prefix));
+    }
     let right_x = left_col_w;
     FrameMetrics {
         line_h,
@@ -174,31 +383,12 @@ pub(crate) unsafe fn measure_frame(
     }
 }
 
-unsafe fn reserved_width(hdc: windows::Win32::Graphics::Gdi::HDC, text: &str) -> i32 {
-    let mut rc = RECT::default();
-    let mut buf = utf16(text);
-    DrawTextW(
-        hdc,
-        &mut buf,
-        &mut rc,
-        DT_CALCRECT | DT_SINGLELINE | DT_NOPREFIX,
-    );
-    rc.right - rc.left
-}
-
-unsafe fn reserved_max_width(hdc: windows::Win32::Graphics::Gdi::HDC, texts: &[String]) -> i32 {
-    texts
-        .iter()
-        .map(|text| reserved_width(hdc, text))
-        .max()
-        .unwrap_or(0)
-}
-
 pub(crate) unsafe fn resize_overlay(
     hwnd: HWND,
     row: &FormattedRow,
     vertical: bool,
     reserves: &FrameReserves,
+    prefixes: &CellPrefixes,
 ) {
     let dpi = overlay_dpi(hwnd);
     let line_pad = scale_px(FRAME_LINE_PAD_PX, dpi);
@@ -211,10 +401,21 @@ pub(crate) unsafe fn resize_overlay(
         return;
     }
     let font = make_font_for(dpi, vertical);
+    let mono = make_prefix_font_for(dpi, vertical);
     let old = SelectObject(hdc, font.into());
-    let m = measure_frame(hdc, row, vertical, line_pad, Some(reserves));
+    let m = measure_frame(
+        hdc,
+        row,
+        vertical,
+        line_pad,
+        Some(reserves),
+        prefixes,
+        font,
+        mono,
+    );
     SelectObject(hdc, old);
     let _ = DeleteObject(font.into());
+    let _ = DeleteObject(mono.into());
     let _ = ReleaseDC(Some(hwnd), hdc);
     if m.line_h == 0 {
         return;
@@ -300,13 +501,14 @@ pub(crate) unsafe fn relayout_overlay_with(hwnd: HWND, cfg: &Config) {
         format_frame(&snapshot, cfg)
     };
     let reserves = frame_reserves(&row, cfg, ov.vertical);
-    resize_overlay(hwnd, &row, ov.vertical, &reserves);
+    let prefixes = cell_prefixes(&row, cfg, ov.vertical);
+    resize_overlay(hwnd, &row, ov.vertical, &reserves, &prefixes);
     apply_position(hwnd, cfg);
     if !IsWindowVisible(hwnd).as_bool() {
         set_overlay_needs_render(hwnd, true);
         return;
     }
-    render_layered(hwnd, &row, ov.vertical, cfg, &reserves);
+    render_layered(hwnd, &row, ov.vertical, cfg, &reserves, &prefixes);
     set_overlay_needs_render(hwnd, false);
 }
 
@@ -324,6 +526,7 @@ pub(crate) unsafe fn draw_frame(
     face: &[u16],
     line_pad: i32,
     reserves: Option<&FrameReserves>,
+    prefixes: &CellPrefixes,
 ) -> Option<Vec<u32>> {
     if width <= 0 || height <= 0 {
         return None;
@@ -372,6 +575,11 @@ pub(crate) unsafe fn draw_frame(
     let old_ss_bmp = SelectObject(mem_dc, ss_bmp.into());
     let ss_font = create_font(font_height * SS, font_weight, face);
     let old_ss_font = SelectObject(mem_dc, ss_font.into());
+    let ss_mono = create_font(font_height * SS, PREFIX_WEIGHT, &utf16(PREFIX_FACE));
+    let ui_metrics = font_metrics(mem_dc, ss_font);
+    let mono_metrics = font_metrics(mem_dc, ss_mono);
+    let max_ascent = ui_metrics.tmAscent.max(mono_metrics.tmAscent);
+    let max_descent = ui_metrics.tmDescent.max(mono_metrics.tmDescent);
     SetBkMode(mem_dc, TRANSPARENT);
     SetTextColor(mem_dc, COLORREF(0x00FF_FFFF));
 
@@ -383,7 +591,16 @@ pub(crate) unsafe fn draw_frame(
         *ss_px.add(i) = 0;
     }
 
-    let fm = measure_frame(mem_dc, row, vertical, line_pad * SS, reserves);
+    let fm = measure_frame(
+        mem_dc,
+        row,
+        vertical,
+        line_pad * SS,
+        reserves,
+        prefixes,
+        ss_font,
+        ss_mono,
+    );
     let ss_line_h = sh / row.lines.len().max(1) as i32;
     let mut tops: Vec<(i32, i32)> = Vec::with_capacity(row.lines.len());
     if fm.line_heights.is_empty() {
@@ -404,57 +621,143 @@ pub(crate) unsafe fn draw_frame(
             let total_w: i32 = item_slots.iter().sum();
             let mut x = (sw - total_w) / 2;
             for (j, item) in row.items.iter().enumerate() {
-                let mut rc = RECT {
-                    left: x,
-                    top,
-                    right: x + item_slots[j],
-                    bottom,
-                };
+                let slot_right = x + item_slots[j];
                 let align = if j + 1 == row.items.len() {
                     DT_RIGHT
                 } else {
                     DT_LEFT
                 };
-                let mut buf = utf16(item);
-                DrawTextW(
+                let prefix = prefixes.items.get(j).map(String::as_str).unwrap_or("");
+                let split = draw_cell_runs(
                     mem_dc,
-                    &mut buf,
-                    &mut rc,
-                    DT_SINGLELINE | align | DT_VCENTER | DT_NOPREFIX,
+                    ss_font,
+                    &ui_metrics,
+                    ss_mono,
+                    &mono_metrics,
+                    max_ascent,
+                    max_descent,
+                    item,
+                    prefix,
+                    x,
+                    slot_right,
+                    top,
+                    bottom,
+                    align,
                 );
-                x += item_slots[j];
+                if !split {
+                    SelectObject(mem_dc, ss_font.into());
+                    let mut rc = RECT {
+                        left: x,
+                        top,
+                        right: slot_right,
+                        bottom,
+                    };
+                    let mut buf = utf16(item);
+                    DrawTextW(
+                        mem_dc,
+                        &mut buf,
+                        &mut rc,
+                        DT_SINGLELINE | align | DT_VCENTER | DT_NOPREFIX,
+                    );
+                }
+                x = slot_right;
             }
         } else if let Some(right_x) = fm.right_x {
-            let mut left_rc = RECT {
-                left: pad,
-                top,
-                right: pad + right_x,
-                bottom,
-            };
-            let mut lbuf = utf16(&line.left);
-            DrawTextW(
+            let prefix = prefixes.left_col.get(i).map(String::as_str).unwrap_or("");
+            let split = draw_cell_runs(
                 mem_dc,
-                &mut lbuf,
-                &mut left_rc,
-                DT_SINGLELINE | DT_LEFT | DT_VCENTER | DT_NOPREFIX,
+                ss_font,
+                &ui_metrics,
+                ss_mono,
+                &mono_metrics,
+                max_ascent,
+                max_descent,
+                &line.left,
+                prefix,
+                pad,
+                pad + right_x,
+                top,
+                bottom,
+                DT_LEFT,
             );
-            if !line.right.is_empty() {
-                let mut right_rc = RECT {
-                    left: pad + right_x,
+            if !split {
+                SelectObject(mem_dc, ss_font.into());
+                let mut left_rc = RECT {
+                    left: pad,
                     top,
-                    right: sw - pad,
+                    right: pad + right_x,
                     bottom,
                 };
-                let mut rbuf = utf16(&line.right);
+                let mut lbuf = utf16(&line.left);
                 DrawTextW(
                     mem_dc,
-                    &mut rbuf,
-                    &mut right_rc,
+                    &mut lbuf,
+                    &mut left_rc,
                     DT_SINGLELINE | DT_LEFT | DT_VCENTER | DT_NOPREFIX,
                 );
             }
+            if !line.right.is_empty() {
+                let prefix = prefixes.right_col.get(i).map(String::as_str).unwrap_or("");
+                let split = draw_cell_runs(
+                    mem_dc,
+                    ss_font,
+                    &ui_metrics,
+                    ss_mono,
+                    &mono_metrics,
+                    max_ascent,
+                    max_descent,
+                    &line.right,
+                    prefix,
+                    pad + right_x,
+                    sw - pad,
+                    top,
+                    bottom,
+                    DT_LEFT,
+                );
+                if !split {
+                    SelectObject(mem_dc, ss_font.into());
+                    let mut right_rc = RECT {
+                        left: pad + right_x,
+                        top,
+                        right: sw - pad,
+                        bottom,
+                    };
+                    let mut rbuf = utf16(&line.right);
+                    DrawTextW(
+                        mem_dc,
+                        &mut rbuf,
+                        &mut right_rc,
+                        DT_SINGLELINE | DT_LEFT | DT_VCENTER | DT_NOPREFIX,
+                    );
+                }
+            }
         } else if fm.multi_line {
             let text = line.render();
+            let is_label = vertical && prefixes.labels.iter().any(|label| label == &line.left);
+            if !is_label && !vertical {
+                let prefix = prefixes.left_col.get(i).map(String::as_str).unwrap_or("");
+                let split = draw_cell_runs(
+                    mem_dc,
+                    ss_font,
+                    &ui_metrics,
+                    ss_mono,
+                    &mono_metrics,
+                    max_ascent,
+                    max_descent,
+                    &text,
+                    prefix,
+                    pad,
+                    sw - pad,
+                    top,
+                    bottom,
+                    DT_LEFT,
+                );
+                if split {
+                    continue;
+                }
+            }
+            let font = if is_label { ss_mono } else { ss_font };
+            SelectObject(mem_dc, font.into());
             let mut line_rc = RECT {
                 left: pad,
                 top,
@@ -470,6 +773,7 @@ pub(crate) unsafe fn draw_frame(
             );
         } else {
             let text = line.render();
+            SelectObject(mem_dc, ss_font.into());
             let mut line_rc = RECT {
                 left: 0,
                 top,
@@ -488,6 +792,7 @@ pub(crate) unsafe fn draw_frame(
 
     SelectObject(mem_dc, old_ss_font);
     let _ = DeleteObject(ss_font.into());
+    let _ = DeleteObject(ss_mono.into());
 
     let (tr, tg, tb) = text_rgb;
     let mut pixels = vec![0u32; (width * height) as usize];
@@ -525,6 +830,7 @@ pub(crate) unsafe fn render_layered(
     vertical: bool,
     cfg: &Config,
     reserves: &FrameReserves,
+    prefixes: &CellPrefixes,
 ) {
     let mut win_rc = RECT::default();
     if GetWindowRect(hwnd, &mut win_rc).is_err() {
@@ -556,6 +862,7 @@ pub(crate) unsafe fn render_layered(
         &face,
         scale_px(FRAME_LINE_PAD_PX, dpi),
         Some(reserves),
+        prefixes,
     ) else {
         return;
     };
@@ -664,7 +971,7 @@ mod tests {
     }
 
     fn render(row: &FormattedRow, width: i32, height: i32, vertical: bool) -> Vec<u32> {
-        render_with_reserves(row, width, height, vertical, None)
+        render_with(row, width, height, vertical, None, &CellPrefixes::default())
     }
 
     fn render_with_reserves(
@@ -673,6 +980,24 @@ mod tests {
         height: i32,
         vertical: bool,
         reserves: Option<&FrameReserves>,
+    ) -> Vec<u32> {
+        render_with(
+            row,
+            width,
+            height,
+            vertical,
+            reserves,
+            &CellPrefixes::default(),
+        )
+    }
+
+    fn render_with(
+        row: &FormattedRow,
+        width: i32,
+        height: i32,
+        vertical: bool,
+        reserves: Option<&FrameReserves>,
+        prefixes: &CellPrefixes,
     ) -> Vec<u32> {
         let (font_height, font_weight, face) = test_font();
         unsafe {
@@ -688,6 +1013,7 @@ mod tests {
                 &face,
                 2,
                 reserves,
+                prefixes,
             )
             .expect("the offscreen pipeline must produce a frame")
         }
@@ -703,15 +1029,23 @@ mod tests {
     }
 
     fn measure(row: &FormattedRow, reserves: Option<&FrameReserves>) -> FrameMetrics {
+        measure_with(row, reserves, &CellPrefixes::default())
+    }
+
+    fn measure_with(
+        row: &FormattedRow,
+        reserves: Option<&FrameReserves>,
+        prefixes: &CellPrefixes,
+    ) -> FrameMetrics {
         let (font_height, font_weight, face) = test_font();
         unsafe {
             let dc = GetDC(None);
             assert!(!dc.is_invalid(), "the test needs a screen DC");
             let font = create_font(font_height, font_weight, &face);
-            let old = SelectObject(dc, font.into());
-            let metrics = measure_frame(dc, row, false, 2, reserves);
-            SelectObject(dc, old);
+            let mono = create_font(-24, PREFIX_WEIGHT, &utf16(PREFIX_FACE));
+            let metrics = measure_frame(dc, row, false, 2, reserves, prefixes, font, mono);
             let _ = DeleteObject(font.into());
+            let _ = DeleteObject(mono.into());
             let _ = ReleaseDC(None, dc);
             metrics
         }
@@ -875,8 +1209,87 @@ mod tests {
                 &face,
                 2,
                 None,
+                &CellPrefixes::default(),
             )
         };
         assert!(rendered.is_none());
+    }
+
+    #[test]
+    fn split_cell_cuts_the_configured_prefix_off_the_value() {
+        assert_eq!(split_cell("CPU: 12%", "CPU:"), Some(("CPU:", "12%")));
+        assert_eq!(split_cell("CPU: 100%", "CPU:"), Some(("CPU:", "100%")));
+        assert_eq!(split_cell("CPU:", "CPU:"), Some(("CPU:", "")));
+        assert_eq!(split_cell("CPU: 12%", ""), None);
+        assert_eq!(split_cell("NET: 1.20 M/s", "CPU:"), None);
+    }
+
+    #[test]
+    fn cell_prefixes_follow_the_current_layout() {
+        let cfg = Config::default();
+        let row = format_frame(&sample(), &cfg);
+        let dual = cell_prefixes(&row, &cfg, false);
+        assert_eq!(dual.left_col, vec!["CPU:", "MEM:"]);
+        assert_eq!(dual.right_col, vec!["U:", "D:"]);
+
+        let mut flat = Config::default();
+        flat.display.dual_row = false;
+        let flat_row = format_frame(&sample(), &flat);
+        let single = cell_prefixes(&flat_row, &flat, false);
+        assert_eq!(single.items, vec!["CPU:", "MEM:", "U:", "D:"]);
+
+        let vertical = cell_prefixes(&flat_row, &flat, true);
+        assert_eq!(vertical.labels, vec!["CPU:", "MEM:", "U:", "D:"]);
+    }
+
+    #[test]
+    fn mono_prefixes_keep_the_last_item_edge_stable() {
+        let reserves = FrameReserves {
+            items: Some(vec!["CPU: 100%".to_string()]),
+            ..Default::default()
+        };
+        let prefixes = CellPrefixes {
+            items: vec!["CPU:".to_string()],
+            ..Default::default()
+        };
+        let narrow = FormattedRow {
+            lines: vec![Line::single("CPU: 9%")],
+            items: vec!["CPU: 9%".to_string()],
+        };
+        let wide = FormattedRow {
+            lines: vec![Line::single("CPU: 100%")],
+            items: vec!["CPU: 100%".to_string()],
+        };
+        let narrow_metrics = measure_with(&narrow, Some(&reserves), &prefixes);
+        let wide_metrics = measure_with(&wide, Some(&reserves), &prefixes);
+        assert_eq!(narrow_metrics.item_slots, wide_metrics.item_slots);
+
+        let edge = |row: &FormattedRow| {
+            glyph_pixels(
+                &render_with(row, 220, 32, false, Some(&reserves), &prefixes),
+                220,
+            )
+            .map(|(x, _)| x)
+            .max()
+            .expect("the value must paint glyphs")
+        };
+        assert!(
+            edge(&narrow).abs_diff(edge(&wide)) <= 1,
+            "the last item must keep its right edge across value widths"
+        );
+    }
+
+    #[test]
+    fn mono_prefixes_survive_the_vertical_label_split() {
+        let mut cfg = Config::default();
+        cfg.display.dual_row = false;
+        let row = format_frame_vertical(&sample(), &cfg);
+        let prefixes = cell_prefixes(&row, &cfg, true);
+        assert!(prefixes.labels.contains(&"CPU:".to_string()));
+        let pixels = render_with(&row, 80, 200, true, None, &prefixes);
+        assert!(
+            glyph_pixels(&pixels, 80).count() > 0,
+            "the vertical layout must still paint glyphs with mono labels"
+        );
     }
 }
