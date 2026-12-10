@@ -166,19 +166,6 @@ pub(crate) unsafe fn make_font_for(dpi: u32, vertical: bool) -> HFONT {
     )
 }
 
-// The prefix keeps a fixed monospaced face; Consolas ships with every
-// supported Windows version, so no fallback resolution is needed.
-pub(crate) const PREFIX_FACE: &str = "Consolas";
-pub(crate) const PREFIX_WEIGHT: i32 = 400;
-
-pub(crate) unsafe fn make_prefix_font_for(dpi: u32, vertical: bool) -> HFONT {
-    create_font(
-        effective_font_height(dpi, vertical),
-        PREFIX_WEIGHT,
-        &utf16(PREFIX_FACE),
-    )
-}
-
 pub(crate) unsafe fn create_font(height: i32, weight: i32, face: &[u16]) -> HFONT {
     CreateFontW(
         height,

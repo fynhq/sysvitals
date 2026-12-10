@@ -30,9 +30,9 @@ use objc2_app_kit::{
     NSAppearanceCustomization, NSApplication, NSApplicationActivationPolicy, NSApplicationDelegate,
     NSAttributedStringNSStringDrawing, NSButtonCell, NSCellImagePosition, NSCellStyleMask,
     NSEventMask, NSEventModifierFlags, NSEventType, NSFont, NSFontAttributeName,
-    NSFontWeightRegular, NSFontWeightSemibold, NSImage, NSImageScaling, NSMenu, NSMenuItem,
-    NSScreen, NSStatusBar, NSStatusBarButton, NSStatusItem, NSVariableStatusItemLength, NSView,
-    NSWorkspace, NSWorkspaceDidWakeNotification,
+    NSFontWeightSemibold, NSImage, NSImageScaling, NSMenu, NSMenuItem, NSScreen, NSStatusBar,
+    NSStatusBarButton, NSStatusItem, NSVariableStatusItemLength, NSView, NSWorkspace,
+    NSWorkspaceDidWakeNotification,
 };
 use objc2_foundation::{
     NSAttributedString, NSDictionary, NSNotification, NSNotificationCenter, NSObject,
