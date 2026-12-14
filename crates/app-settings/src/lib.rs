@@ -5,9 +5,7 @@ use std::time::{Duration, Instant};
 use gpui_kit::component::button::*;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::scroll::ScrollableElement as _;
-#[cfg(windows)]
 use gpui_kit::component::searchable_list::SearchableVec;
-#[cfg(windows)]
 use gpui_kit::component::select::{Select, SelectEvent, SelectState};
 use gpui_kit::component::switch::Switch;
 use gpui_kit::component::theme::Theme as UiTheme;

@@ -44,27 +44,8 @@ impl Render for SettingsView {
         let faint = cx.theme().foreground.opacity(0.55);
         let link = cx.theme().primary;
 
-        let mut lang_row = h_flex().gap_1().flex_wrap();
-        for i in 0..Language::ALL.len() {
-            let active = i == self.lang_idx;
-            lang_row = lang_row.child(
-                choice_button(format!("lang-{i}"), active, cx.theme().primary)
-                    .accessibility_label(Language::ALL[i].label())
-                    .label(Language::ALL[i].label().to_string())
-                    .on_click(cx.listener(
-                        move |this: &mut Self,
-                              _: &ClickEvent,
-                              window: &mut Window,
-                              cx: &mut Context<Self>| {
-                            this.lang_idx = i;
-                            this.refresh_localized_items(window, cx);
-                            window.set_window_title(t(Language::ALL[i], "settings.title"));
-                            this.save(cx);
-                            cx.notify();
-                        },
-                    )),
-            );
-        }
+        let mut lang_select =
+            Select::new(&self.lang_select).accessibility_label(t(lang, "settings.language"));
 
         let mut interval_row = h_flex().gap_1().flex_wrap();
         for (i, interval_ms) in ALLOWED_INTERVAL_MS.iter().enumerate() {
@@ -154,6 +135,10 @@ impl Render for SettingsView {
                 .border_color(border)
                 .rounded(px(radius));
         }
+        if let Some((bg, border, radius)) = control {
+            lang_select = lang_select.bg(bg).border_color(border).rounded(px(radius));
+        }
+        let lang_control = blur_on_outside(div().w(px(140.))).child(lang_select);
 
         #[cfg(windows)]
         let margin_control = blur_on_outside(div().w(px(140.))).child(margin_select);
@@ -208,7 +193,7 @@ impl Render for SettingsView {
                 "row-language",
                 t(lang, "settings.language").to_string(),
                 IconName::Globe,
-                lang_row,
+                lang_control,
                 dim,
             ))
             .child(card_divider(dark, scale_factor))

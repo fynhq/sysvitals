@@ -23,8 +23,14 @@ pub(crate) fn anchor_items(lang: Language) -> Vec<String> {
     ]
 }
 
-#[cfg(windows)]
 pub(crate) type StringSelectState = SelectState<SearchableVec<String>>;
+
+pub(crate) fn lang_items() -> Vec<String> {
+    Language::ALL
+        .iter()
+        .map(|lang| lang.label().to_string())
+        .collect()
+}
 
 pub(crate) struct SettingsView {
     pub(crate) cfg: Config,
@@ -33,6 +39,7 @@ pub(crate) struct SettingsView {
     pub(crate) prefix_up: Entity<InputState>,
     pub(crate) prefix_down: Entity<InputState>,
     pub(crate) lang_idx: usize,
+    pub(crate) lang_select: Entity<StringSelectState>,
     pub(crate) interval_idx: usize,
     pub(crate) margin_idx: usize,
     pub(crate) theme_idx: usize,
@@ -136,7 +143,34 @@ impl SettingsView {
             )
         });
 
+        let lang_select = cx.new(|cx| {
+            SelectState::new(
+                SearchableVec::new(lang_items()),
+                Some(IndexPath::new(lang_idx)),
+                window,
+                cx,
+            )
+        });
+
         let mut _subscriptions: Vec<Subscription> = Vec::new();
+        _subscriptions.push(cx.subscribe_in(
+            &lang_select,
+            &*window,
+            |this: &mut Self, _, ev, window, cx| {
+                if let SelectEvent::Confirm(Some(value)) = ev {
+                    let items = lang_items();
+                    if let Some(i) = items.iter().position(|s| s == value) {
+                        if i != this.lang_idx {
+                            this.lang_idx = i;
+                            this.refresh_localized_items(window, cx);
+                            window.set_window_title(t(this.current_lang(), "settings.title"));
+                            this.save(cx);
+                            cx.notify();
+                        }
+                    }
+                }
+            },
+        ));
         #[cfg(windows)]
         {
             _subscriptions.push(cx.subscribe(&margin_select, |this: &mut Self, _, ev, cx| {
@@ -207,6 +241,7 @@ impl SettingsView {
             prefix_up,
             prefix_down,
             lang_idx,
+            lang_select,
             interval_idx,
             margin_idx,
             theme_idx,
@@ -373,7 +408,17 @@ mod render;
 
 #[cfg(all(test, windows))]
 mod tests {
-    use super::{anchor_items, margin_items, t, Language, ALLOWED_LEFT_MARGIN_PX};
+    use super::{anchor_items, lang_items, margin_items, t, Language, ALLOWED_LEFT_MARGIN_PX};
+
+    #[test]
+    fn language_items_are_unique_native_labels() {
+        let items = lang_items();
+        assert_eq!(items.len(), Language::ALL.len());
+        assert_eq!(items[0], Language::En.label());
+        assert_eq!(items[1], Language::Zh.label());
+        let unique: std::collections::BTreeSet<&String> = items.iter().collect();
+        assert_eq!(unique.len(), items.len());
+    }
 
     #[test]
     fn pixel_presets_match_the_allowed_values() {
