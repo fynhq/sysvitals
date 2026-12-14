@@ -7,6 +7,25 @@ use std::path::{Path, PathBuf};
 
 const EN: &str = include_str!("../locales/en.conf");
 const ZH: &str = include_str!("../locales/zh.conf");
+const RU: &str = include_str!("../locales/ru.conf");
+const ES: &str = include_str!("../locales/es.conf");
+const JA: &str = include_str!("../locales/ja.conf");
+const KO: &str = include_str!("../locales/ko.conf");
+const FR: &str = include_str!("../locales/fr.conf");
+const PT: &str = include_str!("../locales/pt.conf");
+const DE: &str = include_str!("../locales/de.conf");
+
+const LOCALES: [(&str, &str); 9] = [
+    ("en.conf", EN),
+    ("zh.conf", ZH),
+    ("ru.conf", RU),
+    ("es.conf", ES),
+    ("ja.conf", JA),
+    ("ko.conf", KO),
+    ("fr.conf", FR),
+    ("pt.conf", PT),
+    ("de.conf", DE),
+];
 
 const NON_I18N_LITERALS: &[&str] = &["settings.lock"];
 
@@ -256,8 +275,10 @@ fn defined_keys() -> BTreeSet<String> {
 #[test]
 fn locale_files_have_matching_keys_in_order() {
     let en = parse_keys(EN, "en.conf");
-    let zh = parse_keys(ZH, "zh.conf");
-    assert_eq!(en, zh, "en.conf and zh.conf keys must match in order");
+    for (name, source) in LOCALES.iter().skip(1) {
+        let keys = parse_keys(source, name);
+        assert_eq!(en, keys, "en.conf and {name} keys must match in order");
+    }
 }
 
 #[test]

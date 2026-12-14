@@ -260,7 +260,7 @@ impl Config {
         repair_enum(
             &mut value,
             ("display", "language"),
-            &["en", "zh"],
+            &crate::i18n::Language::CODES,
             "display.language",
             &mut issues,
         );
@@ -297,6 +297,8 @@ impl Config {
             }
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
                 let mut cfg = Config::default();
+                // First run: follow the system UI language, English fallback.
+                cfg.display.language = Language::from_system();
                 let issues = cfg.sanitize();
                 Ok((cfg, issues, ConfigSource::Defaults))
             }
@@ -784,7 +786,9 @@ mod tests {
     fn load_missing_file_yields_defaults() {
         let path = temp_config_path("missing").with_file_name("no-such-file.toml");
         let (c, issues) = Config::load(&path).unwrap();
-        assert_eq!(c, Config::default());
+        let mut expected = Config::default();
+        expected.display.language = Language::from_system();
+        assert_eq!(c, expected);
         assert!(issues.is_empty());
     }
 

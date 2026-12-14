@@ -33,6 +33,8 @@ serde = { version = "=1.0.229", features = ["derive"] }
 toml = "=1.2.3"
 anyhow = "=1.0.105"
 directories = "=6.0.0"
+# First-run UI language detection (Windows registry / macOS preferences / LANG).
+sys-locale = "=0.3.2"
 # `bundled` statically embeds SQLite so there is no system-library dependency
 # on Windows/macOS. History storage is the only consumer.
 rusqlite = { version = "=0.43.0", features = ["bundled"] }
