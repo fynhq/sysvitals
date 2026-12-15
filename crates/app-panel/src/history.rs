@@ -1,6 +1,6 @@
 //! History popup lifecycle: resident hot host on Windows, one-shot popup on macOS, request loop, placement and the Windows foreground watchdog.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
@@ -169,8 +169,8 @@ pub(crate) fn start() {
     #[cfg(windows)]
     if resident {
         let host_idle = Rc::clone(&host);
-        let idle_since: Option<Instant> = None;
-        let idle_handled = false;
+        let idle_since: Cell<Option<Instant>> = Cell::new(None);
+        let idle_handled = Cell::new(false);
         set_interval(Duration::from_millis(PANEL_REQUEST_POLL_MS), move || {
             let empty = !host_idle
                 .slot
@@ -178,14 +178,18 @@ pub(crate) fn start() {
                 .as_ref()
                 .is_some_and(|w| w.r.state().is_some());
             if !empty {
-                idle_since = None;
-                idle_handled = false;
+                idle_since.set(None);
+                idle_handled.set(false);
                 return;
             }
-            let since = *idle_since.get_or_insert_with(Instant::now);
-            if !idle_handled && since.elapsed() >= Duration::from_secs(2) {
+            let since = idle_since.get().unwrap_or_else(|| {
+                let now = Instant::now();
+                idle_since.set(Some(now));
+                now
+            });
+            if !idle_handled.get() && since.elapsed() >= Duration::from_secs(2) {
                 platform::trim_working_set();
-                idle_handled = true;
+                idle_handled.set(true);
                 log_event("INFO", "history: resident host trimmed its working set");
             }
         });
