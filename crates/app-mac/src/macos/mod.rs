@@ -255,17 +255,6 @@ struct CocoaRect {
     height: f64,
 }
 
-fn local_anchor_rect(rect: CocoaRect, screen: CocoaRect) -> (i64, i64, i64, i64) {
-    let left = rect.x - screen.x;
-    let top = screen.height - (rect.y - screen.y) - rect.height;
-    (
-        left.round() as i64,
-        top.round() as i64,
-        (left + rect.width).round() as i64,
-        (top + rect.height).round() as i64,
-    )
-}
-
 // Cocoa's screen space has its origin at the primary screen's bottom left; NSH panel placement uses top-left points from the primary screen's top left.
 fn global_anchor_rect(rect: CocoaRect, primary_height: f64) -> (i64, i64, i64, i64) {
     let left = rect.x;
