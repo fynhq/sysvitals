@@ -148,19 +148,6 @@ pub fn data_runs(points: &[ChartPoint]) -> Vec<std::ops::Range<usize>> {
 }
 
 // Animate only a live refresh with an unchanged start, a non-shrinking line, and a visible value change.
-pub fn should_animate_live_refresh(
-    prev_from: i64,
-    prev_len: usize,
-    next_from: i64,
-    next_len: usize,
-    values_changed: bool,
-) -> bool {
-    prev_len >= 2
-        && next_len >= prev_len
-        && prev_from == next_from
-        && (next_len > prev_len || values_changed)
-}
-
 pub fn trim_leading_gap(query: &mut VisibleQuery, buckets: &[Bucket]) {
     if let Some(first) = buckets.first() {
         query.from = query.from.max(first.ts);
@@ -392,16 +379,6 @@ mod tests {
         assert_eq!(data_runs(&points), vec![1..2, 3..4]);
         assert!(data_runs(&[]).is_empty());
         assert!(data_runs(&points[..1]).is_empty());
-    }
-
-    #[test]
-    fn live_refresh_animation_requires_a_stable_growing_window() {
-        assert!(should_animate_live_refresh(0, 150, 0, 151, false));
-        assert!(should_animate_live_refresh(0, 150, 0, 150, true));
-        assert!(!should_animate_live_refresh(0, 150, 0, 150, false));
-        assert!(!should_animate_live_refresh(0, 150, 60, 151, false));
-        assert!(!should_animate_live_refresh(0, 150, 0, 149, true));
-        assert!(!should_animate_live_refresh(0, 1, 0, 2, true));
     }
 
     #[test]

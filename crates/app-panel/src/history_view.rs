@@ -851,7 +851,7 @@ pub(crate) fn history_view(lang: Signal<Language>) -> impl IntoElement {
 
 #[cfg(test)]
 mod tests {
-    use super::{open_store_for_read, static_retry_delay, HistoryInner};
+    use super::{open_store_for_read, static_retry_delay};
     use std::path::PathBuf;
     use std::time::Duration;
     use sysvitals_core::store::Store;
@@ -903,7 +903,4 @@ mod tests {
         drop(store);
         remove_database(&path);
     }
-
-    #[allow(dead_code)]
-    fn _inner_type_check(_: Option<&HistoryInner>) {}
 }
