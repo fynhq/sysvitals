@@ -88,7 +88,8 @@ pub fn trim_working_set() {
 // name the hidden host right after the popup opens.
 #[cfg(windows)]
 fn history_window() -> Option<isize> {
-    use windows::Win32::Foundation::{BOOL, HWND, LPARAM};
+    use windows::core::BOOL;
+    use windows::Win32::Foundation::{HWND, LPARAM};
     use windows::Win32::UI::WindowsAndMessaging::{
         EnumWindows, GetWindowTextW, GetWindowThreadProcessId, IsWindowVisible,
     };
