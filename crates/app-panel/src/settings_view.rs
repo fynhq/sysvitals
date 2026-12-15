@@ -461,7 +461,15 @@ pub(crate) fn settings_view(core: &Rc<Core>) -> impl IntoElement {
     display_rows.push(
         toggle_card(
             icons::cpu(),
-            move || t(form.lang.get(), "settings.show_resources").to_string(),
+            move || {
+                let lang = form.lang.get();
+                let base = t(lang, "settings.show_resources");
+                if resources_last() {
+                    format!("{base} — {}", t(lang, "settings.keep_one_hint"))
+                } else {
+                    base.to_string()
+                }
+            },
             move || form.show_resources.get(),
             resources_last,
             move |checked| {
@@ -474,7 +482,15 @@ pub(crate) fn settings_view(core: &Rc<Core>) -> impl IntoElement {
     display_rows.push(
         toggle_card(
             icons::network(),
-            move || t(form.lang.get(), "settings.show_network").to_string(),
+            move || {
+                let lang = form.lang.get();
+                let base = t(lang, "settings.show_network");
+                if network_last() {
+                    format!("{base} — {}", t(lang, "settings.keep_one_hint"))
+                } else {
+                    base.to_string()
+                }
+            },
             move || form.show_network.get(),
             network_last,
             move |checked| {
