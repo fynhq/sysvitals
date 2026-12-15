@@ -60,5 +60,5 @@ pub fn App() -> impl IntoElement {
     }
     // The app host is invisible; each mode opens its own windows. Keeping this
     // scene closed stops the root from rendering an implicit main window.
-    app_window().id("host").open(false).content(|| view())
+    app_window().id("host").open(false).content(view)
 }

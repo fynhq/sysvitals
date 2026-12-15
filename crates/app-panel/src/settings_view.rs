@@ -744,7 +744,7 @@ pub(crate) fn settings_view(core: &Rc<Core>) -> impl IntoElement {
                 .role(AccessibilityRole::Link)
                 .accessibility_label(version_label.clone())
                 .on_press(|| {
-                    let _ = open_url(REPO_URL);
+                    let _answer = open_url(REPO_URL);
                 })
                 .px(px(6.0))
                 .py(px(2.0))
