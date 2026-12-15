@@ -399,33 +399,38 @@ fn spawn_history_activation(win: WindowRef) {
         let deadline = Instant::now() + Duration::from_secs(4);
         let mut polls = 0u32;
         let mut took_foreground = false;
-        while win.state().is_some() {
+        // NSH creates the window element on a later frame: `win.state()` is
+        // still None right after `open_window` returns, so wait for the window
+        // to appear instead of leaving as if it had closed.
+        let mut seen_open = false;
+        while Instant::now() < deadline {
             polls += 1;
-            if polls == 1 || polls.is_multiple_of(4) {
-                if hwnd.is_none() {
-                    hwnd = run_on_main_thread(platform::presenting_hwnd)
-                        .await
-                        .ok()
-                        .flatten()
-                        .filter(|h| *h != 0);
-                }
-                if let Some(h) = hwnd {
-                    platform::round_window(h);
-                    let took = run_on_main_thread(move || platform::take_window_foreground(h))
-                        .await
-                        .unwrap_or(false);
-                    if took && !took_foreground {
-                        took_foreground = true;
-                        log_event("INFO", "history: popup took the system foreground");
-                    }
-                    if platform::window_has_foreground(h) {
-                        log_event("INFO", &format!("history: window shown (polls {polls})"));
-                        break;
-                    }
-                }
+            if win.state().is_some() {
+                seen_open = true;
+            } else if seen_open {
+                return;
             }
-            if Instant::now() >= deadline {
-                break;
+            if hwnd.is_none() {
+                hwnd = run_on_main_thread(platform::history_hwnd)
+                    .await
+                    .ok()
+                    .flatten()
+                    .filter(|h| *h != 0);
+            }
+            if let Some(h) = hwnd {
+                platform::round_window(h);
+                let took = run_on_main_thread(move || platform::take_window_foreground(h))
+                    .await
+                    .unwrap_or(false);
+                if took && !took_foreground {
+                    took_foreground = true;
+                    log_event("INFO", "history: popup took the system foreground");
+                }
+                if platform::window_has_foreground(h) {
+                    platform::round_window(h);
+                    log_event("INFO", &format!("history: window shown (polls {polls})"));
+                    break;
+                }
             }
             timer(Duration::from_millis(30)).await;
         }

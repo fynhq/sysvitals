@@ -198,11 +198,22 @@ pub async fn accent_on_main() -> Option<u32> {
     }
 }
 
-// Windows draws Latin text in Segoe UI (Variable from Windows 11) with YaHei
-// UI for CJK; the system message font alone is YaHei and its Latin glyphs do
-// not match the native title bar.
+// Windows draws Latin text in classic Segoe UI (crisp at 12-13 px through
+// DirectWrite; the variable font reads thin there) with YaHei UI for CJK.
 #[cfg(windows)]
-const WINDOWS_FONT_STACK: &str = "Segoe UI Variable, Segoe UI, Microsoft YaHei UI, sans-serif";
+const WINDOWS_FONT_STACK: &str = "Segoe UI, Microsoft YaHei UI, sans-serif";
+
+// The CSS family list panel text renders with, for measuring labels the same way.
+pub(crate) fn font_family_css() -> &'static str {
+    #[cfg(windows)]
+    {
+        WINDOWS_FONT_STACK
+    }
+    #[cfg(not(windows))]
+    {
+        "system-ui"
+    }
+}
 
 // Applies the app theme tokens, with `accent` (if any) in place of the
 // theme's default primary color.

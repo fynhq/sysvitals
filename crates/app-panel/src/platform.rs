@@ -83,27 +83,82 @@ pub fn trim_working_set() {
     }
 }
 
-// The top-level window NSH shows for the running surface (Windows only),
-// from a main-thread task.
+// The History popup's own top-level window in this process (title starts
+// with "SysVitals "), found before NSH's presenting window, which can still
+// name the hidden host right after the popup opens.
 #[cfg(windows)]
-pub fn presenting_hwnd() -> Option<isize> {
-    nsh_platform_windows::presenting_window().map(|hwnd| hwnd.0 as isize)
+fn history_window() -> Option<isize> {
+    use windows::Win32::Foundation::{BOOL, HWND, LPARAM};
+    use windows::Win32::UI::WindowsAndMessaging::{
+        EnumWindows, GetWindowTextW, GetWindowThreadProcessId, IsWindowVisible,
+    };
+
+    struct Search {
+        pid: u32,
+        found: isize,
+    }
+    unsafe extern "system" fn visit(hwnd: HWND, data: LPARAM) -> BOOL {
+        // SAFETY: `data` is the live `Search` the call below passes.
+        let search = unsafe { &mut *(data.0 as *mut Search) };
+        let mut pid = 0u32;
+        // SAFETY: plain queries on a window the system enumerated.
+        unsafe { GetWindowThreadProcessId(hwnd, Some(&mut pid)) };
+        if pid != search.pid || !unsafe { IsWindowVisible(hwnd) }.as_bool() {
+            return BOOL(1);
+        }
+        let mut title = [0u16; 64];
+        let len = unsafe { GetWindowTextW(hwnd, &mut title) }.max(0) as usize;
+        let prefix: Vec<u16> = "SysVitals ".encode_utf16().collect();
+        if len >= prefix.len() && title[..prefix.len()] == prefix[..] {
+            search.found = hwnd.0 as isize;
+            return BOOL(0);
+        }
+        BOOL(1)
+    }
+
+    let mut search = Search {
+        pid: std::process::id(),
+        found: 0,
+    };
+    // SAFETY: `visit` runs only during the call while `search` is alive.
+    unsafe {
+        let _ = EnumWindows(Some(visit), LPARAM(&mut search as *mut Search as isize));
+    }
+    (search.found != 0).then_some(search.found)
 }
 
-// Rounds a borderless panel's corners; DWM's default leaves frameless windows square.
+// The History popup's top-level window, from a main-thread task while the
+// window exists (NSH opens it on a later frame than `open_window` returns).
+#[cfg(windows)]
+pub fn history_hwnd() -> Option<isize> {
+    history_window()
+}
+
+// Rounds a borderless panel's corners; DWM leaves frameless windows square
+// unless non-client rendering is enabled and rounding is requested.
 #[cfg(windows)]
 pub fn round_window(raw: isize) {
     use windows::Win32::Foundation::HWND;
-    use windows::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_WINDOW_CORNER_PREFERENCE};
+    use windows::Win32::Graphics::Dwm::{
+        DwmSetWindowAttribute, DWMWA_NCRENDERING_POLICY, DWMWA_WINDOW_CORNER_PREFERENCE,
+    };
     let hwnd = HWND(raw as *mut core::ffi::c_void);
+    // DWMNCRP_ENABLED
+    let enabled: i32 = 1;
     // DWMWCP_ROUND
-    let preference: i32 = 2;
-    // SAFETY: an i32 attribute on a live window handle.
+    let round: i32 = 2;
+    // SAFETY: i32-sized attributes on a live window handle.
     unsafe {
         let _ = DwmSetWindowAttribute(
             hwnd,
+            DWMWA_NCRENDERING_POLICY,
+            (&raw const enabled).cast(),
+            std::mem::size_of::<i32>() as u32,
+        );
+        let _ = DwmSetWindowAttribute(
+            hwnd,
             DWMWA_WINDOW_CORNER_PREFERENCE,
-            (&raw const preference).cast(),
+            (&raw const round).cast(),
             std::mem::size_of::<i32>() as u32,
         );
     }

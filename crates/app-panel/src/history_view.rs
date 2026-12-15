@@ -277,13 +277,10 @@ fn faint() -> AdaptiveColor {
 }
 
 fn chart_ticks(labels: &[(f32, String)], max_index: f64) -> (Vec<f64>, Rc<Vec<(f64, String)>>) {
+    let css = format!("{AXIS_LABEL_SIZE}px {}", theme::font_family_css());
     let widths: Vec<f32> = labels
         .iter()
-        .map(|(_, text)| {
-            let css = format!("{AXIS_LABEL_SIZE}px system-ui");
-            let measured = measure_text(&css, text);
-            measured.0
-        })
+        .map(|(_, text)| measure_text(&css, text).0)
         .collect();
     let anchors: Vec<f32> = labels.iter().map(|(frac, _)| frac * 1000.0).collect();
     let kept = fit_axis_labels(&anchors, &widths, AXIS_LABEL_GAP);
@@ -416,7 +413,16 @@ fn history_body(inner: Rc<HistoryInner>, hover: Signal<Option<u32>>) -> AnyEleme
         None => format!("{} {}", t(lang, "chart.a11y.range"), range_label),
     };
 
-    let mut chart_area = view().flex_1().w_full().relative().flex_col();
+    // Axis labels are drawn outside the plot: leave room on the left for
+    // the y labels and below for the x labels so they stay clear of the edges.
+    let mut chart_area = view()
+        .flex_1()
+        .w_full()
+        .relative()
+        .flex_col()
+        .pl(px(32.0))
+        .pr(px(4.0))
+        .pb(px(24.0));
     if loaded_query.is_some() && !pts.is_empty() {
         let n = pts.len();
         let max_index = n.saturating_sub(1).max(1) as f64;
@@ -500,7 +506,7 @@ fn history_body(inner: Rc<HistoryInner>, hover: Signal<Option<u32>>) -> AnyEleme
                 .format(TickFormat::from_fn(|v: f64, _| {
                     SharedString::from(format!("{v:.0}"))
                 }))
-                .label_class("text-xs"),
+                .label_class("text-xs pr-1.5"),
         );
         if !x_ticks.is_empty() {
             let texts = Rc::clone(&x_texts_fmt);
@@ -521,7 +527,7 @@ fn history_body(inner: Rc<HistoryInner>, hover: Signal<Option<u32>>) -> AnyEleme
                             .unwrap_or_default();
                         SharedString::from(best)
                     }))
-                    .label_class("text-xs"),
+                    .label_class("text-xs pt-1.5"),
             );
         }
         chart_area = chart_area.child(plot_el);
