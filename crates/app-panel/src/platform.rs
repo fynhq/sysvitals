@@ -1,7 +1,11 @@
 //! Platform-specific window and system probes for the panels.
 
+#[cfg(any(windows, target_os = "macos"))]
+use nsh_core::element::desktop::quit;
 #[cfg_attr(not(any(windows, target_os = "macos")), allow(unused_imports))]
 use nsh_core::prelude::*;
+#[cfg(any(windows, target_os = "macos"))]
+use std::time::Duration;
 
 // Enables per-monitor DPI awareness for the process (Windows).
 #[cfg(windows)]
@@ -159,8 +163,6 @@ pub fn foreground_window_description() -> String {
 // Watches the indicator process that launched this panel and exits when it
 // is gone, so a hard-killed indicator never leaves an orphan panel behind.
 pub fn watch_parent(label: &'static str) {
-    #[cfg(target_os = "macos")]
-    use std::time::Duration;
     let Some(pid) = sysvitals_support::parent_pid_arg() else {
         return;
     };

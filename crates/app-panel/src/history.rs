@@ -169,8 +169,8 @@ pub(crate) fn start() {
     #[cfg(windows)]
     if resident {
         let host_idle = Rc::clone(&host);
-        let mut idle_since: Option<Instant> = None;
-        let mut idle_handled = false;
+        let idle_since: Option<Instant> = None;
+        let idle_handled = false;
         set_interval(Duration::from_millis(PANEL_REQUEST_POLL_MS), move || {
             let empty = !host_idle
                 .slot

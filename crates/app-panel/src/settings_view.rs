@@ -14,7 +14,9 @@ use crate::icons;
 use crate::settings::Core;
 use crate::settings_config::ConfigLoadNotice;
 use crate::theme::{self, CONTROL_RADIUS};
-use crate::widget::{card, choice, divider, icon_choice, toggle};
+#[cfg(not(target_os = "macos"))]
+use crate::widget::icon_choice;
+use crate::widget::{card, choice, divider, toggle};
 
 const REPO_URL: &str = env!("CARGO_PKG_REPOSITORY");
 
