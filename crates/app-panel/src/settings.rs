@@ -499,6 +499,7 @@ fn open_settings_window(
     } else {
         Backdrop::None
     });
+    attrs.min_size = Some(Some(size(px(480.0), px(420.0))));
     // Close is intercepted so pending prefix edits are saved first; Escape
     // never closes Settings (it only saves on blur).
     attrs.close_on_press = Some(false);

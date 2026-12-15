@@ -1,17 +1,26 @@
-//! Theme tokens, system accent color and native material selection. The panels follow the system appearance through NSH's adaptive colors (`AdaptiveColor`); this module supplies the SysVitals palette additions (cards, translucent controls, chart strokes) and keeps the `primary` / `ring` tokens in step with the system accent color.
+//! Theme tokens, system accent color and native material selection. The panels follow the system appearance through NSH's adaptive colors (`AdaptiveColor`); this module supplies the WinUI 3 Fluent tokens (`Common_themeresources_any.xaml`) on Windows and macOS HIG-aligned tokens on macOS, and keeps the accent tokens in step with the system accent color.
 
 use std::sync::OnceLock;
 use std::time::Duration;
 
+use nsh_base::{set_scrollbar_theme, ScrollbarLook, ScrollbarMode, ScrollbarTheme};
 use nsh_core::prelude::*;
 #[cfg(any(windows, target_os = "macos"))]
 use sysvitals_core::backdrop::Material;
 use sysvitals_support::log_event;
 
-// The accent color baked into `theme.json`; every occurrence is replaced with
-// the live system accent color when the tokens are applied.
+// theme.json carries the default Windows accent per theme section
+// (SystemAccentColorDark1 in light, Light2 in dark); apply_tokens swaps
+// those and the on-accent foreground.
 const THEME_JSON: &str = include_str!("../theme.json");
-const THEME_ACCENT: &str = "#0067c0";
+const LIGHT_ACCENT_DEFAULT: &str = "#005a9e";
+const DARK_ACCENT_DEFAULT: &str = "#4cc2ff";
+#[cfg(windows)]
+const WINDOWS_ACCENT_KEY: &str = "Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Accent";
+
+// Compile-time platform switch so both style branches are type-checked on
+// every host.
+pub const IS_MACOS: bool = cfg!(target_os = "macos");
 
 #[cfg(windows)]
 pub const CONTROL_RADIUS: f32 = 4.0;
@@ -19,9 +28,22 @@ pub const CONTROL_RADIUS: f32 = 4.0;
 pub const CONTROL_RADIUS: f32 = 6.0;
 
 #[cfg(windows)]
-pub const CARD_RADIUS: f32 = 8.0;
+pub const CARD_RADIUS: f32 = 4.0;
 #[cfg(not(windows))]
 pub const CARD_RADIUS: f32 = 10.0;
+
+// WinUI 3 metrics on Windows; macOS HIG (13/11 pt, 28 pt controls, 40 pt rows).
+pub const BODY_SIZE: f32 = if IS_MACOS { 13.0 } else { 14.0 };
+pub const CAPTION_SIZE: f32 = if IS_MACOS { 11.0 } else { 12.0 };
+pub const CONTROL_HEIGHT: f32 = if IS_MACOS { 28.0 } else { 32.0 };
+pub const CARD_MIN_HEIGHT: f32 = 68.0;
+pub const CARD_PADDING: f32 = 16.0;
+pub const ROW_MIN_HEIGHT: f32 = if IS_MACOS { 40.0 } else { 68.0 };
+pub const ROW_PADDING_X: f32 = if IS_MACOS { 12.0 } else { 16.0 };
+pub const ROW_PADDING_Y: f32 = if IS_MACOS { 8.0 } else { 16.0 };
+pub const ROW_GAP: f32 = if IS_MACOS { 12.0 } else { 16.0 };
+pub const PAGE_PADDING: f32 = if IS_MACOS { 20.0 } else { 16.0 };
+pub const SECTION_GAP: f32 = if IS_MACOS { 12.0 } else { 16.0 };
 
 // Whether NSH can draw a system backdrop behind the panel windows.
 pub fn material_available() -> bool {
@@ -52,26 +74,38 @@ fn detect_material() -> bool {
     false
 }
 
-// The card surface over the window backdrop.
+// Whether AppKit has NSGlassEffectView (Liquid Glass, macOS 26 and later).
+pub fn glass_available() -> bool {
+    static GLASS: OnceLock<bool> = OnceLock::new();
+    *GLASS.get_or_init(detect_glass)
+}
+
+#[cfg(target_os = "macos")]
+fn detect_glass() -> bool {
+    objc2::runtime::AnyClass::get(c"NSGlassEffectView").is_some()
+}
+
+#[cfg(not(target_os = "macos"))]
+fn detect_glass() -> bool {
+    false
+}
+
+// CardBackgroundFillColorDefault (#B3FFFFFF / #0DFFFFFF); macOS keeps the frosted 82%/10% white.
 pub fn card_bg() -> AdaptiveColor {
     #[cfg(target_os = "macos")]
     {
-        // Blurred window: 82% white over the material in light mode, 10% in dark.
         AdaptiveColor::new(hsla(0.0, 0.0, 1.0, 0.82), hsla(0.0, 0.0, 1.0, 0.10))
     }
     #[cfg(not(target_os = "macos"))]
     {
-        if material_available() {
-            // WinUI CardBackgroundFillColorDefault over Mica/Acrylic.
-            AdaptiveColor::new(hsla(0.0, 0.0, 1.0, 0.70), hsla(0.0, 0.0, 1.0, 0.05))
-        } else {
-            // Opaque fallback: #FBFBFB light, #2B2B2B dark.
-            AdaptiveColor::new(hsla(0.0, 0.0, 0.984, 1.0), hsla(0.0, 0.0, 0.17, 1.0))
-        }
+        AdaptiveColor::new(
+            hsla(0.0, 0.0, 1.0, 179.0 / 255.0),
+            hsla(0.0, 0.0, 1.0, 13.0 / 255.0),
+        )
     }
 }
 
-// The 1 px card outline (none on macOS).
+// CardStrokeColorDefault (#0F000000 / #19000000).
 pub fn card_border() -> Option<AdaptiveColor> {
     #[cfg(target_os = "macos")]
     {
@@ -80,45 +114,313 @@ pub fn card_border() -> Option<AdaptiveColor> {
     #[cfg(not(target_os = "macos"))]
     {
         Some(AdaptiveColor::new(
-            hsla(0.0, 0.0, 0.0, 0.06),
-            hsla(0.0, 0.0, 0.0, 0.10),
+            hsla(0.0, 0.0, 0.0, 15.0 / 255.0),
+            hsla(0.0, 0.0, 0.0, 25.0 / 255.0),
         ))
     }
 }
 
-// The surface of a select trigger or text field.
-pub fn control_bg() -> AdaptiveColor {
-    #[cfg(windows)]
-    {
+// TextFillColorSecondary / Tertiary / Disabled.
+pub fn text_secondary() -> AdaptiveColor {
+    if IS_MACOS {
+        AdaptiveColor::new(hsla(0.0, 0.0, 0.0, 0.50), hsla(0.0, 0.0, 1.0, 0.55))
+    } else {
+        AdaptiveColor::new(
+            hsla(0.0, 0.0, 0.0, 158.0 / 255.0),
+            hsla(0.0, 0.0, 1.0, 197.0 / 255.0),
+        )
+    }
+}
+
+pub fn text_tertiary() -> AdaptiveColor {
+    if IS_MACOS {
+        AdaptiveColor::new(hsla(0.0, 0.0, 0.0, 0.26), hsla(0.0, 0.0, 1.0, 0.25))
+    } else {
+        AdaptiveColor::new(
+            hsla(0.0, 0.0, 0.0, 114.0 / 255.0),
+            hsla(0.0, 0.0, 1.0, 135.0 / 255.0),
+        )
+    }
+}
+
+pub fn text_disabled() -> AdaptiveColor {
+    if IS_MACOS {
+        AdaptiveColor::new(hsla(0.0, 0.0, 0.0, 0.25), hsla(0.0, 0.0, 1.0, 0.25))
+    } else {
+        AdaptiveColor::new(
+            hsla(0.0, 0.0, 0.0, 92.0 / 255.0),
+            hsla(0.0, 0.0, 1.0, 93.0 / 255.0),
+        )
+    }
+}
+
+// ControlFillColorDefault / Secondary / Tertiary / Disabled / InputActive.
+pub fn control_fill_default() -> AdaptiveColor {
+    if IS_MACOS {
+        AdaptiveColor::new(hsla(0.0, 0.0, 1.0, 0.86), hsla(0.0, 0.0, 1.0, 0.10))
+    } else {
+        AdaptiveColor::new(
+            hsla(0.0, 0.0, 1.0, 179.0 / 255.0),
+            hsla(0.0, 0.0, 1.0, 15.0 / 255.0),
+        )
+    }
+}
+
+pub fn control_fill_secondary() -> AdaptiveColor {
+    if IS_MACOS {
+        AdaptiveColor::new(hsla(0.0, 0.0, 1.0, 0.95), hsla(0.0, 0.0, 1.0, 0.16))
+    } else {
+        AdaptiveColor::new(
+            hsla(0.0, 0.0, 249.0 / 255.0, 128.0 / 255.0),
+            hsla(0.0, 0.0, 1.0, 21.0 / 255.0),
+        )
+    }
+}
+
+pub fn control_fill_tertiary() -> AdaptiveColor {
+    if IS_MACOS {
         AdaptiveColor::new(hsla(0.0, 0.0, 1.0, 0.72), hsla(0.0, 0.0, 1.0, 0.06))
-    }
-    #[cfg(target_os = "macos")]
-    {
-        AdaptiveColor::new(hsla(0.0, 0.0, 1.0, 0.92), hsla(0.0, 0.0, 1.0, 0.10))
-    }
-    #[cfg(not(any(windows, target_os = "macos")))]
-    {
-        AdaptiveColor::new(hsla(0.0, 0.0, 1.0, 0.92), hsla(0.0, 0.0, 1.0, 0.10))
+    } else {
+        AdaptiveColor::new(
+            hsla(0.0, 0.0, 249.0 / 255.0, 77.0 / 255.0),
+            hsla(0.0, 0.0, 1.0, 8.0 / 255.0),
+        )
     }
 }
 
-// The 1 px outline of a select trigger or text field.
-pub fn control_border() -> AdaptiveColor {
-    #[cfg(windows)]
-    {
-        AdaptiveColor::new(hsla(0.0, 0.0, 0.0, 0.26), hsla(0.0, 0.0, 1.0, 0.30))
-    }
-    #[cfg(target_os = "macos")]
-    {
-        AdaptiveColor::new(hsla(0.0, 0.0, 0.0, 0.18), hsla(0.0, 0.0, 1.0, 0.18))
-    }
-    #[cfg(not(any(windows, target_os = "macos")))]
-    {
-        AdaptiveColor::new(hsla(0.0, 0.0, 0.0, 0.18), hsla(0.0, 0.0, 1.0, 0.18))
+pub fn control_fill_disabled() -> AdaptiveColor {
+    if IS_MACOS {
+        AdaptiveColor::new(hsla(0.0, 0.0, 1.0, 0.45), hsla(0.0, 0.0, 1.0, 0.05))
+    } else {
+        AdaptiveColor::new(
+            hsla(0.0, 0.0, 249.0 / 255.0, 77.0 / 255.0),
+            hsla(0.0, 0.0, 1.0, 11.0 / 255.0),
+        )
     }
 }
 
-// Card divider hairline.
+pub fn control_fill_input_active() -> AdaptiveColor {
+    if IS_MACOS {
+        AdaptiveColor::new(hsla(0.0, 0.0, 1.0, 1.0), hsla(0.0, 0.0, 0.12, 1.0))
+    } else {
+        AdaptiveColor::new(
+            hsla(0.0, 0.0, 1.0, 1.0),
+            hsla(0.0, 0.0, 30.0 / 255.0, 179.0 / 255.0),
+        )
+    }
+}
+
+// ControlStrokeColorDefault / Secondary and ControlStrongStrokeColorDefault / Disabled.
+pub fn control_stroke_default() -> AdaptiveColor {
+    if IS_MACOS {
+        AdaptiveColor::new(hsla(0.0, 0.0, 0.0, 0.14), hsla(0.0, 0.0, 1.0, 0.18))
+    } else {
+        AdaptiveColor::new(
+            hsla(0.0, 0.0, 0.0, 15.0 / 255.0),
+            hsla(0.0, 0.0, 1.0, 18.0 / 255.0),
+        )
+    }
+}
+
+pub fn control_stroke_secondary() -> AdaptiveColor {
+    if IS_MACOS {
+        AdaptiveColor::new(hsla(0.0, 0.0, 0.0, 0.22), hsla(0.0, 0.0, 1.0, 0.26))
+    } else {
+        AdaptiveColor::new(
+            hsla(0.0, 0.0, 0.0, 41.0 / 255.0),
+            hsla(0.0, 0.0, 1.0, 24.0 / 255.0),
+        )
+    }
+}
+
+pub fn control_stroke_strong() -> AdaptiveColor {
+    if IS_MACOS {
+        AdaptiveColor::new(hsla(0.0, 0.0, 0.0, 0.35), hsla(0.0, 0.0, 1.0, 0.45))
+    } else {
+        AdaptiveColor::new(
+            hsla(0.0, 0.0, 0.0, 114.0 / 255.0),
+            hsla(0.0, 0.0, 1.0, 139.0 / 255.0),
+        )
+    }
+}
+
+pub fn control_stroke_strong_disabled() -> AdaptiveColor {
+    if IS_MACOS {
+        AdaptiveColor::new(hsla(0.0, 0.0, 0.0, 0.15), hsla(0.0, 0.0, 1.0, 0.18))
+    } else {
+        AdaptiveColor::new(
+            hsla(0.0, 0.0, 0.0, 55.0 / 255.0),
+            hsla(0.0, 0.0, 1.0, 40.0 / 255.0),
+        )
+    }
+}
+
+// ControlAltFillColorSecondary / Tertiary / Quarternary (ToggleSwitch off track).
+pub fn control_alt_fill_secondary() -> AdaptiveColor {
+    if IS_MACOS {
+        AdaptiveColor::new(hsla(0.0, 0.0, 0.0, 0.10), hsla(0.0, 0.0, 1.0, 0.16))
+    } else {
+        AdaptiveColor::new(
+            hsla(0.0, 0.0, 0.0, 6.0 / 255.0),
+            hsla(0.0, 0.0, 0.0, 25.0 / 255.0),
+        )
+    }
+}
+
+pub fn control_alt_fill_tertiary() -> AdaptiveColor {
+    if IS_MACOS {
+        AdaptiveColor::new(hsla(0.0, 0.0, 0.0, 0.14), hsla(0.0, 0.0, 1.0, 0.20))
+    } else {
+        AdaptiveColor::new(
+            hsla(0.0, 0.0, 0.0, 15.0 / 255.0),
+            hsla(0.0, 0.0, 1.0, 11.0 / 255.0),
+        )
+    }
+}
+
+pub fn control_alt_fill_quarternary() -> AdaptiveColor {
+    if IS_MACOS {
+        AdaptiveColor::new(hsla(0.0, 0.0, 0.0, 0.18), hsla(0.0, 0.0, 1.0, 0.24))
+    } else {
+        AdaptiveColor::new(
+            hsla(0.0, 0.0, 0.0, 24.0 / 255.0),
+            hsla(0.0, 0.0, 1.0, 18.0 / 255.0),
+        )
+    }
+}
+
+// SubtleFillColorSecondary / Tertiary (hover and press of subtle surfaces).
+pub fn subtle_fill_secondary() -> AdaptiveColor {
+    if IS_MACOS {
+        AdaptiveColor::new(hsla(0.0, 0.0, 0.0, 0.06), hsla(0.0, 0.0, 1.0, 0.08))
+    } else {
+        AdaptiveColor::new(
+            hsla(0.0, 0.0, 0.0, 9.0 / 255.0),
+            hsla(0.0, 0.0, 1.0, 15.0 / 255.0),
+        )
+    }
+}
+
+pub fn subtle_fill_tertiary() -> AdaptiveColor {
+    if IS_MACOS {
+        AdaptiveColor::new(hsla(0.0, 0.0, 0.0, 0.04), hsla(0.0, 0.0, 1.0, 0.05))
+    } else {
+        AdaptiveColor::new(
+            hsla(0.0, 0.0, 0.0, 6.0 / 255.0),
+            hsla(0.0, 0.0, 1.0, 10.0 / 255.0),
+        )
+    }
+}
+
+// Translucent washes over Liquid Glass (macOS 26+), so text keeps contrast
+// while the glass shows through.
+pub fn glass_card_bg() -> AdaptiveColor {
+    AdaptiveColor::new(hsla(0.0, 0.0, 1.0, 0.30), hsla(0.0, 0.0, 1.0, 0.06))
+}
+
+pub fn glass_track_bg() -> AdaptiveColor {
+    AdaptiveColor::new(hsla(0.0, 0.0, 1.0, 0.22), hsla(0.0, 0.0, 1.0, 0.05))
+}
+
+pub fn glass_button_bg() -> AdaptiveColor {
+    AdaptiveColor::new(hsla(0.0, 0.0, 1.0, 0.35), hsla(0.0, 0.0, 1.0, 0.08))
+}
+
+pub fn glass_button_hover() -> AdaptiveColor {
+    AdaptiveColor::new(hsla(0.0, 0.0, 1.0, 0.48), hsla(0.0, 0.0, 1.0, 0.14))
+}
+
+pub fn glass_button_active() -> AdaptiveColor {
+    AdaptiveColor::new(hsla(0.0, 0.0, 1.0, 0.25), hsla(0.0, 0.0, 1.0, 0.04))
+}
+
+// macOS segmented control: gray track and raised selected segment.
+pub fn segment_track() -> AdaptiveColor {
+    if IS_MACOS {
+        AdaptiveColor::new(hsla(0.0, 0.0, 0.0, 0.06), hsla(0.0, 0.0, 1.0, 0.08))
+    } else {
+        AdaptiveColor::TRANSPARENT
+    }
+}
+
+pub fn segment_selected() -> AdaptiveColor {
+    if IS_MACOS {
+        AdaptiveColor::new(hsla(0.0, 0.0, 1.0, 0.98), hsla(0.0, 0.0, 0.38, 1.0))
+    } else {
+        nsh_base::theme().primary
+    }
+}
+
+// macOS disabled off-track; Windows leaves the disabled off track transparent.
+pub fn switch_off_track_disabled() -> AdaptiveColor {
+    if IS_MACOS {
+        AdaptiveColor::new(hsla(0.0, 0.0, 0.0, 0.05), hsla(0.0, 0.0, 1.0, 0.08))
+    } else {
+        AdaptiveColor::TRANSPARENT
+    }
+}
+
+// FocusStrokeColorOuter.
+pub fn focus_outer() -> AdaptiveColor {
+    AdaptiveColor::new(hsla(0.0, 0.0, 0.0, 228.0 / 255.0), hsla(0.0, 0.0, 1.0, 1.0))
+}
+
+// SystemFillColorSuccess / macOS systemGreen.
+pub fn success_color() -> AdaptiveColor {
+    if IS_MACOS {
+        AdaptiveColor::new(
+            hsla(135.0 / 360.0, 0.59, 0.49, 1.0),
+            hsla(135.0 / 360.0, 0.63, 0.50, 1.0),
+        )
+    } else {
+        AdaptiveColor::new(
+            hsla(120.0 / 360.0, 0.78, 0.27, 1.0),
+            hsla(113.0 / 360.0, 0.51, 0.58, 1.0),
+        )
+    }
+}
+
+// SystemFillColorCritical (the `destructive` token) and its background.
+pub fn critical_color() -> AdaptiveColor {
+    nsh_base::theme().destructive
+}
+
+pub fn critical_bg() -> AdaptiveColor {
+    if IS_MACOS {
+        AdaptiveColor::new(
+            hsla(4.0 / 360.0, 1.0, 0.95, 1.0),
+            hsla(4.0 / 360.0, 0.50, 0.20, 1.0),
+        )
+    } else {
+        AdaptiveColor::new(
+            hsla(354.0 / 360.0, 0.84, 0.95, 1.0),
+            hsla(2.0 / 360.0, 0.28, 0.21, 1.0),
+        )
+    }
+}
+
+// AccentFillColorSecondary / Tertiary / Disabled.
+pub fn accent_hover() -> AdaptiveColor {
+    nsh_base::theme().primary.opacity(0.9)
+}
+
+pub fn accent_pressed() -> AdaptiveColor {
+    nsh_base::theme().primary.opacity(0.8)
+}
+
+pub fn accent_disabled() -> AdaptiveColor {
+    AdaptiveColor::new(
+        hsla(0.0, 0.0, 0.0, 55.0 / 255.0),
+        hsla(0.0, 0.0, 1.0, 40.0 / 255.0),
+    )
+}
+
+// TextOnAccentFillColorDisabled.
+pub fn accent_foreground_disabled() -> AdaptiveColor {
+    AdaptiveColor::new(hsla(0.0, 0.0, 1.0, 1.0), hsla(0.0, 0.0, 1.0, 135.0 / 255.0))
+}
+
+// DividerStrokeColorDefault (#0F000000 / #15FFFFFF).
 pub fn divider_color() -> AdaptiveColor {
     #[cfg(windows)]
     {
@@ -151,11 +453,103 @@ pub fn mem_color() -> Hsla {
     }
 }
 
+// Per-theme accent fills and on-accent text: WinUI's SystemAccentColorDark1
+// (light) / Light2 (dark) with TextOnAccentFillColorPrimary.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct AccentPalette {
+    light: u32,
+    on_light: u32,
+    dark: u32,
+    on_dark: u32,
+}
+
+fn hex(color: u32) -> String {
+    format!("#{:06x}", color & 0x00ff_ffff)
+}
+
+// WCAG relative-luminance contrast choice for the fallback accent path.
+fn contrast_on(color: u32) -> u32 {
+    let channel = |shift: u32| -> f32 {
+        let c = ((color >> shift) & 0xff) as f32 / 255.0;
+        if c <= 0.04045 {
+            c / 12.92
+        } else {
+            ((c + 0.055) / 1.055).powf(2.4)
+        }
+    };
+    let luminance = 0.2126 * channel(16) + 0.7152 * channel(8) + 0.0722 * channel(0);
+    if luminance > 0.179 {
+        0x000000
+    } else {
+        0xffffff
+    }
+}
+
+// AccentPalette entries are 4 bytes (B, G, R, 0): Light3, Light2, Light1,
+// Base, Dark1, Dark2, Dark3, complement.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn parse_accent_palette(bytes: &[u8]) -> Option<(u32, u32)> {
+    if bytes.len() < 32 {
+        return None;
+    }
+    let entry = |index: usize| -> u32 {
+        let offset = index * 4;
+        (bytes[offset + 2] as u32) << 16 | (bytes[offset + 1] as u32) << 8 | bytes[offset] as u32
+    };
+    Some((entry(4), entry(1)))
+}
+
+#[cfg(windows)]
+fn read_accent_palette() -> Option<(u32, u32)> {
+    use windows::core::PCWSTR;
+    use windows::Win32::System::Registry::{
+        RegCloseKey, RegOpenKeyExW, RegQueryValueExW, HKEY, HKEY_CURRENT_USER, KEY_READ,
+        REG_BINARY, REG_VALUE_TYPE,
+    };
+    let wide = |text: &str| -> Vec<u16> { text.encode_utf16().chain(Some(0)).collect() };
+    let key = wide(WINDOWS_ACCENT_KEY);
+    let value = wide("AccentPalette");
+    let mut hkey = HKEY::default();
+    // SAFETY: plain registry queries with live buffers.
+    if unsafe {
+        RegOpenKeyExW(
+            HKEY_CURRENT_USER,
+            PCWSTR(key.as_ptr()),
+            None,
+            KEY_READ,
+            &mut hkey,
+        )
+    }
+    .is_err()
+    {
+        return None;
+    }
+    let mut data = [0u8; 32];
+    let mut size = data.len() as u32;
+    let mut kind = REG_VALUE_TYPE::default();
+    // SAFETY: `data` holds 32 bytes and `size` is its length.
+    let queried = unsafe {
+        RegQueryValueExW(
+            hkey,
+            PCWSTR(value.as_ptr()),
+            None,
+            Some(&mut kind),
+            Some(data.as_mut_ptr()),
+            Some(&mut size),
+        )
+    };
+    // SAFETY: closes the key opened above.
+    let _ = unsafe { RegCloseKey(hkey) };
+    if queried.is_err() || kind != REG_BINARY || size < 32 {
+        return None;
+    }
+    parse_accent_palette(&data)
+}
+
 // The system accent color as `0xRRGGBB`, when the platform exposes one.
 #[cfg(windows)]
 pub fn system_accent_hex() -> Option<u32> {
-    const ACCENT_KEY: &str = "Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Accent";
-    if let Some(abgr) = sysvitals_support::hkcu_dword(ACCENT_KEY, "AccentColorMenu") {
+    if let Some(abgr) = sysvitals_support::hkcu_dword(WINDOWS_ACCENT_KEY, "AccentColorMenu") {
         return Some(sysvitals_core::color::abgr_to_rgb(abgr));
     }
     use windows::Win32::Graphics::Dwm::DwmGetColorizationColor;
@@ -198,10 +592,114 @@ pub async fn accent_on_main() -> Option<u32> {
     }
 }
 
-// Windows draws Latin text in classic Segoe UI (crisp at 12-13 px through
-// DirectWrite; the variable font reads thin there) with YaHei UI for CJK.
+async fn current_palette() -> AccentPalette {
+    #[cfg(windows)]
+    {
+        const ON_LIGHT: u32 = 0xffffff;
+        const ON_DARK: u32 = 0x000000;
+        if let Some((dark1, light2)) = read_accent_palette() {
+            return AccentPalette {
+                light: dark1,
+                on_light: ON_LIGHT,
+                dark: light2,
+                on_dark: ON_DARK,
+            };
+        }
+    }
+    let base = accent_on_main().await.unwrap_or(0x0067c0);
+    let on = contrast_on(base);
+    AccentPalette {
+        light: base,
+        on_light: on,
+        dark: base,
+        on_dark: on,
+    }
+}
+
+fn theme_json(palette: &AccentPalette) -> String {
+    let (light, dark) = THEME_JSON
+        .split_once("\"dark\":")
+        .unwrap_or((THEME_JSON, ""));
+    let mut light = light
+        .replace(LIGHT_ACCENT_DEFAULT, &hex(palette.light))
+        .replace(
+            "\"primary-foreground\": \"#ffffff\"",
+            &format!("\"primary-foreground\": \"{}\"", hex(palette.on_light)),
+        );
+    let mut dark = dark
+        .replace(DARK_ACCENT_DEFAULT, &hex(palette.dark))
+        .replace(
+            "\"primary-foreground\": \"#000000\"",
+            &format!("\"primary-foreground\": \"{}\"", hex(palette.on_dark)),
+        );
+    if IS_MACOS {
+        // macOS semantic colors: labelColor 85%, window background, systemRed.
+        light = light
+            .replace("\"background\": \"#f3f3f3\"", "\"background\": \"#ececec\"")
+            .replace(
+                "\"foreground\": \"rgba(0, 0, 0, 0.894)\"",
+                "\"foreground\": \"rgba(0, 0, 0, 0.85)\"",
+            )
+            .replace(
+                "\"card-foreground\": \"rgba(0, 0, 0, 0.894)\"",
+                "\"card-foreground\": \"rgba(0, 0, 0, 0.85)\"",
+            )
+            .replace("\"popover\": \"#f9f9f9\"", "\"popover\": \"#f6f6f6\"")
+            .replace(
+                "\"popover-foreground\": \"rgba(0, 0, 0, 0.894)\"",
+                "\"popover-foreground\": \"rgba(0, 0, 0, 0.85)\"",
+            )
+            .replace(
+                "\"accent-foreground\": \"rgba(0, 0, 0, 0.894)\"",
+                "\"accent-foreground\": \"rgba(0, 0, 0, 0.85)\"",
+            )
+            .replace(
+                "\"accent\": \"rgba(0, 0, 0, 0.035)\"",
+                "\"accent\": \"rgba(0, 0, 0, 0.06)\"",
+            )
+            .replace(
+                "\"destructive\": \"#c42b1c\"",
+                "\"destructive\": \"#ff3b30\"",
+            );
+        dark = dark
+            .replace("\"background\": \"#202020\"", "\"background\": \"#1e1e1e\"")
+            .replace(
+                "\"foreground\": \"#ffffff\"",
+                "\"foreground\": \"rgba(255, 255, 255, 0.85)\"",
+            )
+            .replace(
+                "\"card-foreground\": \"#ffffff\"",
+                "\"card-foreground\": \"rgba(255, 255, 255, 0.85)\"",
+            )
+            .replace("\"popover\": \"#2c2c2c\"", "\"popover\": \"#2a2a2a\"")
+            .replace(
+                "\"popover-foreground\": \"#ffffff\"",
+                "\"popover-foreground\": \"rgba(255, 255, 255, 0.85)\"",
+            )
+            .replace(
+                "\"accent-foreground\": \"#ffffff\"",
+                "\"accent-foreground\": \"rgba(255, 255, 255, 0.85)\"",
+            )
+            .replace(
+                "\"accent\": \"rgba(255, 255, 255, 0.059)\"",
+                "\"accent\": \"rgba(255, 255, 255, 0.08)\"",
+            )
+            .replace(
+                "\"destructive\": \"#ff99a4\"",
+                "\"destructive\": \"#ff453a\"",
+            );
+    }
+    if dark.is_empty() {
+        light
+    } else {
+        format!("{light}\"dark\":{dark}")
+    }
+}
+
+// Windows draws Latin text in Segoe UI Variable (the WinUI system family)
+// with YaHei UI for CJK.
 #[cfg(windows)]
-const WINDOWS_FONT_STACK: &str = "Segoe UI, Microsoft YaHei UI, sans-serif";
+const WINDOWS_FONT_STACK: &str = "Segoe UI Variable, Segoe UI, Microsoft YaHei UI, sans-serif";
 
 // The CSS family list panel text renders with, for measuring labels the same way.
 pub(crate) fn font_family_css() -> &'static str {
@@ -215,13 +713,38 @@ pub(crate) fn font_family_css() -> &'static str {
     }
 }
 
-// Applies the app theme tokens, with `accent` (if any) in place of the
-// theme's default primary color.
-pub fn apply_tokens(accent: Option<u32>) {
-    let json = match accent {
-        Some(hex) => THEME_JSON.replace(THEME_ACCENT, &format!("#{hex:06x}")),
-        None => THEME_JSON.to_owned(),
-    };
+// Windows 11 overlay scrollbars: a thin thumb that widens while hovered.
+// macOS keeps the platform overlay scrollbar so the system preference applies.
+pub fn install_scrollbar_theme() {
+    if !cfg!(windows) {
+        return;
+    }
+    let mut vertical = ScrollbarLook::default();
+    vertical.class = Some(SharedString::from(
+        "absolute inset-y-0 right-0 w-[12px] py-[2px] pr-[2px] items-end",
+    ));
+    vertical.thumb_class = Some(SharedString::from(
+        "w-[2px] rounded-full bg-foreground/40 transition-all hover:w-[6px]",
+    ));
+    let mut horizontal = ScrollbarLook::default();
+    horizontal.class = Some(SharedString::from(
+        "absolute inset-x-0 bottom-0 h-[12px] px-[2px] pb-[2px] justify-end",
+    ));
+    horizontal.thumb_class = Some(SharedString::from(
+        "h-[2px] rounded-full bg-foreground/40 transition-all hover:h-[6px]",
+    ));
+    let mut theme = ScrollbarTheme::default();
+    theme.mode = ScrollbarMode::Hover;
+    theme.min_thumb_length = px(32.0);
+    theme.vertical = Some(vertical);
+    theme.horizontal = Some(horizontal);
+    set_scrollbar_theme(Some(theme));
+}
+
+// Applies the app theme tokens with the system accent palette in place of
+// the theme's default accent colors.
+pub fn apply_tokens(palette: &AccentPalette) {
+    let json = theme_json(palette);
     match nsh_base::tokens_of(Some(&json)) {
         Ok(tokens) => {
             #[cfg(windows)]
@@ -240,16 +763,53 @@ pub fn apply_tokens(accent: Option<u32>) {
 // accent color changes (appearance changes are handled by adaptive colors).
 pub fn start_accent_watch() {
     spawn(async move {
-        let mut current = accent_on_main().await;
-        apply_tokens(current);
+        let mut current = current_palette().await;
+        apply_tokens(&current);
         loop {
             timer(Duration::from_millis(500)).await;
-            let next = accent_on_main().await;
+            let next = current_palette().await;
             if next != current {
                 current = next;
-                apply_tokens(current);
+                apply_tokens(&current);
                 log_event("INFO", "panel: system accent changed; theme tokens updated");
             }
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{contrast_on, parse_accent_palette};
+
+    #[test]
+    fn accent_palette_entries_are_bgr_quadruples() {
+        let bytes: [u8; 32] = [
+            0xb3, 0xdc, 0xff, 0x00, 0x80, 0xc5, 0xff, 0x00, 0x59, 0xb4, 0xff, 0x00, 0x29, 0x82,
+            0xcc, 0x00, 0x00, 0x54, 0x99, 0x00, 0x00, 0x3f, 0x73, 0x00, 0x00, 0x2a, 0x4d, 0x00,
+            0x88, 0x17, 0x98, 0x00,
+        ];
+        assert_eq!(parse_accent_palette(&bytes), Some((0x995400, 0xffc580)));
+        assert_eq!(parse_accent_palette(&bytes[..31]), None);
+    }
+
+    #[test]
+    fn theme_json_swaps_each_accent_section() {
+        let palette = super::AccentPalette {
+            light: 0x123456,
+            on_light: 0xffffff,
+            dark: 0xabcdef,
+            on_dark: 0x000000,
+        };
+        let json = super::theme_json(&palette);
+        assert!(json.contains("\"primary\": \"#123456\""));
+        assert!(json.contains("\"primary\": \"#abcdef\""));
+        assert!(!json.contains(super::LIGHT_ACCENT_DEFAULT));
+        assert!(!json.contains(super::DARK_ACCENT_DEFAULT));
+    }
+
+    #[test]
+    fn contrast_prefers_black_on_light_accents() {
+        assert_eq!(contrast_on(0xffb900), 0x000000);
+        assert_eq!(contrast_on(0x0067c0), 0xffffff);
+    }
 }

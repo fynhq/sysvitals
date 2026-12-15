@@ -46,6 +46,7 @@ fn native(registry: &mut Registry) {
 #[component]
 pub fn App() -> impl IntoElement {
     sweep_panel_temp_files();
+    theme::install_scrollbar_theme();
     theme::start_accent_watch();
     let mode = std::env::args()
         .skip(1)

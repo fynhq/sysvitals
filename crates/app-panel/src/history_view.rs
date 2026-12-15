@@ -8,6 +8,7 @@ use nsh_base::button;
 use nsh_base::plot::{grid, line, plot, plot_axis, AxisPlacement, TickFormat};
 use nsh_core::element::{RowAccessor, Rows};
 use nsh_core::prelude::*;
+use nsh_core::GlassEffect;
 use sysvitals_core::config_watch::ConfigWatcher;
 use sysvitals_core::format::format_percent;
 use sysvitals_core::i18n::{t, Language};
@@ -22,7 +23,7 @@ use crate::chart::{
 };
 use crate::icons;
 use crate::theme::{self, CONTROL_RADIUS};
-use crate::widget::{choice, divider};
+use crate::widget::{choice, divider, focus_ring, segmented_track};
 
 fn open_store_for_read(path: &std::path::Path) -> Result<Store, String> {
     let has_db = path
@@ -269,11 +270,11 @@ fn fg() -> AdaptiveColor {
 }
 
 fn dim() -> AdaptiveColor {
-    nsh_base::theme().foreground.opacity(0.6)
+    theme::text_secondary()
 }
 
 fn faint() -> AdaptiveColor {
-    nsh_base::theme().foreground.opacity(0.55)
+    theme::text_tertiary()
 }
 
 fn chart_ticks(labels: &[(f32, String)], max_index: f64) -> (Vec<f64>, Rc<Vec<(f64, String)>>) {
@@ -353,13 +354,13 @@ fn history_body(inner: Rc<HistoryInner>, hover: Signal<Option<u32>>) -> AnyEleme
                         )
                         .child(
                             text(t(lang, "chart.cpu").to_string())
-                                .text_size(px(12.0))
-                                .text_color(move || fg().opacity(0.7)),
+                                .text_size(px(theme::CAPTION_SIZE))
+                                .text_color(dim),
                         )
                         .child(
                             text(cpu_value.clone())
-                                .text_size(px(12.0))
-                                .text_color(move || fg().opacity(0.9)),
+                                .text_size(px(theme::CAPTION_SIZE))
+                                .text_color(fg),
                         ),
                 )
                 .child(
@@ -377,20 +378,20 @@ fn history_body(inner: Rc<HistoryInner>, hover: Signal<Option<u32>>) -> AnyEleme
                         )
                         .child(
                             text(t(lang, "chart.mem").to_string())
-                                .text_size(px(12.0))
-                                .text_color(move || fg().opacity(0.7)),
+                                .text_size(px(theme::CAPTION_SIZE))
+                                .text_color(dim),
                         )
                         .child(
                             text(mem_value.clone())
-                                .text_size(px(12.0))
-                                .text_color(move || fg().opacity(0.9)),
+                                .text_size(px(theme::CAPTION_SIZE))
+                                .text_color(fg),
                         ),
                 ),
         );
     if let Some(note) = latest_note {
         legend = legend.child(
             text(note)
-                .text_size(px(12.0))
+                .text_size(px(theme::CAPTION_SIZE))
                 .text_color(faint)
                 .label(move || SharedString::from("latest")),
         );
@@ -568,7 +569,7 @@ fn history_body(inner: Rc<HistoryInner>, hover: Signal<Option<u32>>) -> AnyEleme
                     })
                     .unwrap_or_default();
                 text(text_value)
-                    .text_size(px(12.0))
+                    .text_size(px(theme::CAPTION_SIZE))
                     .text_color(dim)
                     .into_element()
             }
@@ -614,12 +615,22 @@ fn history_body(inner: Rc<HistoryInner>, hover: Signal<Option<u32>>) -> AnyEleme
                 AccessibilityRole::Summary
             })
             .label(title.clone())
-            .child(text(title).text_size(px(14.0)).text_color(dim));
+            .child(
+                text(title)
+                    .text_size(px(theme::BODY_SIZE))
+                    .text_color(move || {
+                        if is_error {
+                            theme::critical_color()
+                        } else {
+                            dim()
+                        }
+                    }),
+            );
         if let Some(hint) = hint {
             message = message.child(
                 text(hint)
-                    .text_size(px(12.0))
-                    .text_color(move || dim().opacity(0.8)),
+                    .text_size(px(theme::CAPTION_SIZE))
+                    .text_color(faint),
             );
         }
         chart_area = chart_area.child(
@@ -717,11 +728,8 @@ pub(crate) fn history_view(lang: Signal<Language>) -> impl IntoElement {
     });
 
     // ---- Header: title, range buttons, copy button ----
-    let mut range_buttons = view()
-        .flex_row()
-        .items_center()
-        .gap(px(4.0))
-        .label(move || SharedString::from(t(lang_sig.get(), "chart.a11y.range")));
+    let mut range_buttons =
+        segmented_track().label(move || SharedString::from(t(lang_sig.get(), "chart.a11y.range")));
     for r in TimeRange::ALL {
         let press_inner = Rc::clone(&inner);
         range_buttons = range_buttons.child(choice(
@@ -745,12 +753,17 @@ pub(crate) fn history_view(lang: Signal<Language>) -> impl IntoElement {
     let tip_inner = Rc::clone(&inner);
     let disabled_inner = Rc::clone(&inner);
     let icon_inner = Rc::clone(&inner);
+    let text_inner = Rc::clone(&inner);
+    let glass = theme::glass_available();
     let copy_button = button()
         .disabled(move || {
             let _ = disabled_inner.rev.get();
             !disabled_inner.copy_available()
         })
-        .disabled_style(|s| s.opacity(0.45))
+        .disabled_style(|s| {
+            s.bg(theme::control_fill_disabled())
+                .border_color(theme::control_stroke_default())
+        })
         .accessibility_label(move || {
             let _ = tip_inner.rev.get();
             let lang = tip_inner.lang.get();
@@ -776,39 +789,73 @@ pub(crate) fn history_view(lang: Signal<Language>) -> impl IntoElement {
         .on_press(move || {
             copy_inner.copy_csv();
         })
-        .h(px(28.0))
-        .px(px(10.0))
+        .h(px(theme::CONTROL_HEIGHT))
+        .px(px(12.0))
         .flex_row()
         .items_center()
-        .gap(px(4.0))
+        .justify_center()
+        .gap(px(8.0))
         .rounded(px(CONTROL_RADIUS))
-        .bg(theme::control_bg())
+        .bg(if glass {
+            theme::glass_button_bg()
+        } else {
+            theme::control_fill_default()
+        })
         .border_1()
-        .border_color(theme::control_border())
-        .hover(|s| s.opacity(0.9))
-        .active(|s| s.opacity(0.7))
+        .border_color(theme::control_stroke_default())
+        .hover(move |s| {
+            s.bg(if glass {
+                theme::glass_button_hover()
+            } else {
+                theme::control_fill_secondary()
+            })
+        })
+        .active(move |s| {
+            s.bg(if glass {
+                theme::glass_button_active()
+            } else {
+                theme::control_fill_tertiary()
+            })
+        })
+        .when(glass, |v| {
+            v.glass_effect(GlassEffect::Regular.interactive())
+        })
+        .focus_visible(focus_ring)
         .child(dynamic({
             move || -> AnyElement {
+                let _ = icon_inner.rev.get();
                 let copied = icon_inner.copied.get();
                 let failed = icon_inner.copy_failed.get();
                 if copied {
                     icons::circle_check()
-                        .text_color(hsla(150.0 / 360.0, 0.7, 0.45, 1.0))
+                        .text_color(theme::success_color())
                         .into_element()
                 } else if failed {
                     icons::circle_alert()
-                        .text_color(hsla(0.0, 0.7, 0.5, 1.0))
+                        .text_color(theme::critical_color())
                         .into_element()
+                } else if icon_inner.copy_available() {
+                    icons::copy().text_color(dim).into_element()
                 } else {
-                    icons::copy().text_color(dim()).into_element()
+                    icons::copy()
+                        .text_color(theme::text_disabled())
+                        .into_element()
                 }
             }
         }))
         .child(dynamic({
             move || -> AnyElement {
+                let _ = text_inner.rev.get();
+                let available = text_inner.copy_available();
                 text(t(lang_sig.get(), "chart.copy_csv").to_string())
-                    .text_size(px(13.0))
-                    .text_color(fg)
+                    .text_size(px(theme::BODY_SIZE))
+                    .text_color(move || {
+                        if available {
+                            fg()
+                        } else {
+                            theme::text_disabled()
+                        }
+                    })
                     .into_element()
             }
         }));
@@ -822,7 +869,7 @@ pub(crate) fn history_view(lang: Signal<Language>) -> impl IntoElement {
         .child(
             text(move || SharedString::from(t(lang_sig.get(), "chart.title")))
                 .role(AccessibilityRole::Header)
-                .text_size(px(14.0))
+                .text_size(px(theme::BODY_SIZE))
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(fg),
         )

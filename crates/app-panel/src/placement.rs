@@ -49,20 +49,23 @@ pub(crate) fn display_for_anchor<'a>(
         .or_else(|| displays.first())
 }
 
-// Centres the settings window (400x680) on the work area beside the anchor.
+// Centres the settings window (520x680, wide enough for single-row
+// SettingsCards) on the work area beside the anchor.
 pub(crate) fn settings_placement(anchor: Option<&AnchorRect>, displays: &[Display]) -> Placement {
+    const SETTINGS_WIDTH: f32 = 520.0;
+    const SETTINGS_HEIGHT: f32 = 680.0;
     let display = display_for_anchor(anchor, displays);
     let Some(display) = display else {
         return Placement {
             display: None,
             origin: point(px(0.0), px(0.0)),
-            width: 400.0,
-            height: 680.0,
+            width: SETTINGS_WIDTH,
+            height: SETTINGS_HEIGHT,
             anchored: false,
         };
     };
     let work = rect_of(&display.visible_bounds);
-    let (width, height) = fit_size(400.0, 680.0, work, 16.0, 200.0);
+    let (width, height) = fit_size(SETTINGS_WIDTH, SETTINGS_HEIGHT, work, 16.0, 200.0);
     let x = work.left + (work.right - work.left - width) * 0.5;
     let y = work.top + (work.bottom - work.top - height) * 0.5;
     Placement {
@@ -153,9 +156,9 @@ mod tests {
     fn the_settings_window_is_centred_inside_a_short_work_area() {
         let displays = [display(0.0, 0.0, 1280.0, 640.0)];
         let placement = settings_placement(None, &displays);
-        assert_eq!(placement.width, 400.0);
+        assert_eq!(placement.width, 520.0);
         assert_eq!(placement.height, 568.0);
-        assert_eq!(placement.origin.x.0, 440.0);
+        assert_eq!(placement.origin.x.0, 380.0);
         assert_eq!(placement.origin.y.0, 16.0);
     }
 

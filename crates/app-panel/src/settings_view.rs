@@ -1,9 +1,10 @@
-//! Settings window UI: native-looking grouped cards over the system backdrop.
+//! Settings window UI: native-style settings rows over the system backdrop (WinUI SettingsCards on Windows, grouped boxes on macOS).
 
 use std::rc::Rc;
 
 use nsh_base::{button, input, select, SelectEntry, SelectItem, SelectValue};
 use nsh_core::prelude::*;
+use nsh_core::GlassEffect;
 #[cfg(windows)]
 use sysvitals_core::config::ALLOWED_LEFT_MARGIN_PX;
 use sysvitals_core::config::{ALLOWED_INTERVAL_MS, MAX_PREFIX_CHARS};
@@ -14,9 +15,14 @@ use crate::icons;
 use crate::settings::Core;
 use crate::settings_config::ConfigLoadNotice;
 use crate::theme::{self, CONTROL_RADIUS};
+#[cfg(windows)]
+use crate::widget::disabled_card;
 #[cfg(not(target_os = "macos"))]
 use crate::widget::icon_choice;
-use crate::widget::{card, choice, divider, toggle};
+use crate::widget::{
+    card_group, center_input_text, choice, focus_ring, row_frame, segmented_track, setting_card,
+    toggle_card,
+};
 
 const REPO_URL: &str = env!("CARGO_PKG_REPOSITORY");
 
@@ -25,11 +31,11 @@ fn fg() -> AdaptiveColor {
 }
 
 fn dim() -> AdaptiveColor {
-    nsh_base::theme().foreground.opacity(0.6)
+    theme::text_secondary()
 }
 
 fn faint() -> AdaptiveColor {
-    nsh_base::theme().foreground.opacity(0.55)
+    theme::text_tertiary()
 }
 
 fn lang_code(lang: Language) -> &'static str {
@@ -77,191 +83,129 @@ fn section_title(icon: Svg, label: impl IntoReactive<SharedString>) -> impl Into
         .child(
             text(label)
                 .role(AccessibilityRole::Header)
-                .text_size(px(12.0))
+                .text_size(px(theme::BODY_SIZE))
                 .font_weight(FontWeight::SEMIBOLD)
-                .text_color(dim),
+                .text_color(fg),
         )
 }
 
 fn section(
     icon: Svg,
     label: impl IntoReactive<SharedString>,
-    body: impl IntoElement,
+    cards: impl IntoElement,
 ) -> impl IntoElement {
     view()
         .w_full()
         .flex_col()
-        .gap(px(4.0))
+        .gap(px(8.0))
         .child(section_title(icon, label))
-        .child(body)
-}
-
-fn row(
-    icon: Svg,
-    label: impl IntoReactive<SharedString>,
-    control: impl IntoElement,
-    spaced: bool,
-) -> impl IntoElement {
-    let mut row = view()
-        .w_full()
-        .flex_row()
-        .items_center()
-        .justify_between()
-        .py(px(8.0));
-    if spaced {
-        row = row.gap(px(16.0));
-    }
-    row.child(
-        view()
-            .flex_row()
-            .items_center()
-            .gap(px(8.0))
-            .child(icon.text_color(dim))
-            .child(text(label).text_size(px(13.5)).text_color(fg)),
-    )
-    .child(control)
-}
-
-// A read-only row explaining why an option is unavailable.
-#[cfg(windows)]
-fn disabled_row(
-    icon: Svg,
-    title: impl IntoReactive<SharedString>,
-    note: impl IntoReactive<SharedString>,
-) -> impl IntoElement {
-    view()
-        .w_full()
-        .flex_col()
-        .py(px(8.0))
-        .gap(px(4.0))
-        .child(
-            view()
-                .flex_row()
-                .items_center()
-                .gap(px(8.0))
-                .child(icon.text_color(faint))
-                .child(text(title).text_size(px(13.5)).text_color(fg)),
-        )
-        .child(text(note).text_size(px(12.0)).text_color(faint))
+        .child(cards)
 }
 
 fn select_trigger(label: impl IntoReactive<SharedString>) -> impl IntoElement {
+    let glass = theme::glass_available();
     view()
-        .w(px(140.0))
-        .h(px(28.0))
-        .px(px(8.0))
+        .w(px(160.0))
+        .h(px(theme::CONTROL_HEIGHT))
+        .px(px(12.0))
         .flex_row()
         .items_center()
         .justify_between()
-        .gap(px(6.0))
+        .gap(px(8.0))
         .rounded(px(CONTROL_RADIUS))
-        .bg(theme::control_bg())
+        .bg(if glass {
+            theme::glass_button_bg()
+        } else {
+            theme::control_fill_default()
+        })
         .border_1()
-        .border_color(theme::control_border())
+        .border_color(theme::control_stroke_default())
+        .hover(move |s| {
+            s.bg(if glass {
+                theme::glass_button_hover()
+            } else {
+                theme::control_fill_secondary()
+            })
+        })
+        .active(move |s| {
+            s.bg(if glass {
+                theme::glass_button_active()
+            } else {
+                theme::control_fill_tertiary()
+            })
+        })
+        .when(glass, |v| {
+            v.glass_effect(GlassEffect::Regular.interactive())
+        })
+        .focus_visible(focus_ring)
         .child(
             text(label)
-                .text_size(px(13.0))
+                .text_size(px(theme::BODY_SIZE))
                 .text_color(fg)
                 .number_of_lines(1)
                 .text_overflow(nsh_core::EllipsizeMode::Tail),
         )
-        .child(
-            icons::chevron_down()
-                .w(px(14.0))
-                .h(px(14.0))
-                .text_color(dim),
-        )
+        .child(icons::chevron_down().w(px(12.0)).h(px(12.0)).text_color(fg))
 }
 
 fn select_popup_class() -> &'static str {
-    "rounded-md border border-border bg-popover p-1 shadow-lg"
+    if theme::IS_MACOS {
+        "rounded-[10px] border border-border bg-popover p-1 shadow-lg"
+    } else {
+        "rounded-[8px] border border-border bg-popover p-1 shadow-lg"
+    }
 }
 
 fn select_item_class() -> &'static str {
-    "px-2 py-1.5 rounded-sm focus:bg-accent"
+    if theme::IS_MACOS {
+        "flex items-center h-[26px] px-[10px] rounded-[5px] focus:bg-accent"
+    } else {
+        "flex items-center h-[32px] px-3 rounded-[4px] focus:bg-accent"
+    }
 }
 
 fn render_select_item(entry: &SelectEntry) -> impl IntoElement {
     text(entry.title.clone())
-        .text_size(px(13.0))
+        .text_size(px(theme::BODY_SIZE))
         .text_color(move || nsh_base::theme().popover_foreground)
 }
 
 fn error_banner(title: String, hint: String) -> impl IntoElement {
-    let (fg_c, bg_c, border_c) = if dark() {
-        (
-            hsla(0.0, 0.65, 0.62, 1.0),
-            hsla(0.0, 0.65, 0.5, 0.12),
-            hsla(0.0, 0.65, 0.6, 0.30),
-        )
-    } else {
-        (
-            hsla(0.0, 0.70, 0.45, 1.0),
-            hsla(0.0, 0.70, 0.5, 0.08),
-            hsla(0.0, 0.70, 0.5, 0.25),
-        )
-    };
+    let border = theme::card_border().unwrap_or_else(theme::control_stroke_default);
     view()
         .w_full()
         .flex_row()
         .items_start()
-        .gap(px(8.0))
-        .p(px(8.0))
-        .rounded(px(CONTROL_RADIUS))
-        .bg(bg_c)
+        .gap(px(12.0))
+        .p(px(16.0))
+        .rounded(px(theme::CARD_RADIUS))
+        .bg(theme::critical_bg())
         .border_1()
-        .border_color(border_c)
+        .border_color(border)
         .role(AccessibilityRole::Alert)
         .label(title.clone())
         .accessibility_description(hint.clone())
-        .child(icons::circle_alert().text_color(fg_c))
+        .child(
+            icons::circle_alert()
+                .w(px(20.0))
+                .h(px(20.0))
+                .text_color(theme::critical_color()),
+        )
         .child(
             view()
                 .flex_col()
                 .flex_1()
                 .gap(px(2.0))
-                .child(text(title).text_size(px(13.0)).text_color(fg_c))
+                .child(text(title).text_size(px(theme::BODY_SIZE)).text_color(fg))
                 .child(
                     text(hint)
-                        .text_size(px(12.0))
-                        .text_color(fg_c.opacity(0.85)),
+                        .text_size(px(theme::CAPTION_SIZE))
+                        .text_color(dim),
                 ),
         )
 }
 
-fn prefix_label(
-    icon: Svg,
-    label: impl IntoReactive<SharedString>,
-    count: impl Fn() -> usize + Clone + 'static,
-) -> impl IntoElement {
-    let c_color = count.clone();
-    view()
-        .w_full()
-        .flex_row()
-        .items_center()
-        .justify_between()
-        .child(
-            view()
-                .flex_row()
-                .items_center()
-                .gap(px(4.0))
-                .child(icon.w(px(14.0)).h(px(14.0)).text_color(dim))
-                .child(text(label).text_size(px(12.0)).text_color(dim)),
-        )
-        .child(
-            text(move || format!("{}/{MAX_PREFIX_CHARS}", count()))
-                .text_size(px(12.0))
-                .text_color(move || {
-                    if c_color() > MAX_PREFIX_CHARS {
-                        hsla(0.0, 0.70, 0.50, 1.0)
-                    } else {
-                        color(nsh_base::theme().foreground.opacity(0.55))
-                    }
-                }),
-        )
-}
-
-fn prefix_cell(
+fn prefix_card(
     core: &Rc<Core>,
     label_key: &'static str,
     icon: Svg,
@@ -272,15 +216,49 @@ fn prefix_cell(
     let count_field = field;
     let change_core = Rc::clone(core);
     let submit_core = Rc::clone(core);
-    view()
-        .flex_1()
-        .flex_col()
-        .gap(px(4.0))
-        .child(prefix_label(
-            icon,
-            move || t(form.lang.get(), label_key).to_string(),
-            move || count_field.get().chars().count(),
-        ))
+    let icon_size = if theme::IS_MACOS { 18.0 } else { 20.0 };
+    let head_gap = if theme::IS_MACOS { 10.0 } else { 20.0 };
+    row_frame()
+        .flex_row()
+        .items_center()
+        .justify_between()
+        .gap(px(theme::ROW_GAP))
+        .child(
+            view()
+                .flex_row()
+                .items_center()
+                .gap(px(head_gap))
+                .flex_shrink(1.0)
+                .child(
+                    icon.w(px(icon_size))
+                        .h(px(icon_size))
+                        .flex_shrink_0()
+                        .text_color(fg),
+                )
+                .child(
+                    view()
+                        .flex_col()
+                        .gap(px(2.0))
+                        .child(
+                            text(move || t(form.lang.get(), label_key).to_string())
+                                .text_size(px(theme::BODY_SIZE))
+                                .text_color(fg),
+                        )
+                        .child(
+                            text(move || {
+                                format!("{}/{MAX_PREFIX_CHARS}", count_field.get().chars().count())
+                            })
+                            .text_size(px(theme::CAPTION_SIZE))
+                            .text_color(move || {
+                                if count_field.get().chars().count() > MAX_PREFIX_CHARS {
+                                    theme::critical_color()
+                                } else {
+                                    dim()
+                                }
+                            }),
+                        ),
+                ),
+        )
         .child(
             input()
                 .value(move || field.get())
@@ -292,16 +270,22 @@ fn prefix_cell(
                     submit_core.commit_prefix(field);
                 })
                 .placeholder(placeholder)
-                .placeholder_color(move || color(nsh_base::theme().foreground.opacity(0.5)))
-                .text_size(px(13.0))
-                .text_color(move || color(nsh_base::theme().foreground))
-                .w_full()
-                .h(px(28.0))
-                .px(px(8.0))
+                .placeholder_color(move || color(faint()))
+                .text_size(px(theme::BODY_SIZE))
+                .text_color(fg)
+                .w(px(180.0))
+                .h(px(theme::CONTROL_HEIGHT))
+                .px(px(10.0))
                 .rounded(px(CONTROL_RADIUS))
-                .bg(theme::control_bg())
+                .bg(theme::control_fill_default())
                 .border_1()
-                .border_color(theme::control_border()),
+                .border_color(theme::control_stroke_default())
+                .hover(|s| s.bg(theme::control_fill_secondary()))
+                .inline_style(center_input_text())
+                .focus(move |s| {
+                    s.bg(theme::control_fill_input_active())
+                        .border_color(move || nsh_base::theme().primary)
+                }),
         )
 }
 
@@ -375,12 +359,10 @@ pub(crate) fn settings_view(core: &Rc<Core>) -> impl IntoElement {
         .popup_class(select_popup_class())
         .item_class(select_item_class())
         .render_item(render_select_item)
-        .trigger(select_trigger(move || {
-            form.current_lang().label().to_string()
-        }));
+        .trigger(select_trigger(move || form.lang.get().label().to_string()));
 
     // ---- General: sample interval segmented buttons ----
-    let mut interval_row = view().flex_row().items_center().gap(px(4.0)).flex_wrap();
+    let mut interval_row = segmented_track().flex_wrap();
     for (i, interval_ms) in ALLOWED_INTERVAL_MS.iter().enumerate() {
         let secs = *interval_ms / 1000;
         let press_core = Rc::clone(&core);
@@ -396,18 +378,12 @@ pub(crate) fn settings_view(core: &Rc<Core>) -> impl IntoElement {
 
     // ---- General: auto start switch ----
     let auto_start_change = Rc::clone(&core);
-    let auto_start = toggle(
-        move || form.auto_start.get(),
-        move || false,
-        move || t(form.lang.get(), "settings.auto_start").to_string(),
-        move |checked| auto_start_change.set_auto_start(checked),
-    );
 
     // ---- Display: theme segmented buttons (not on macOS) ----
     #[cfg(not(target_os = "macos"))]
     let theme_row = {
         const KEYS: [&str; 3] = ["theme.auto", "theme.light", "theme.dark"];
-        let mut row = view().flex_row().items_center().gap(px(4.0));
+        let mut row = segmented_track();
         for (i, &key) in KEYS.iter().enumerate() {
             let press_core = Rc::clone(&core);
             row = row.child(icon_choice(
@@ -427,116 +403,90 @@ pub(crate) fn settings_view(core: &Rc<Core>) -> impl IntoElement {
         row
     };
 
-    // ---- Display: switches ----
-    let dual_row_change = Rc::clone(&core);
-    let dual_row = toggle(
-        move || form.dual_row.get(),
-        move || false,
-        move || t(form.lang.get(), "settings.dual_row").to_string(),
-        move |checked| {
-            form.dual_row.set(checked);
-            dual_row_change.save();
-        },
-    );
-
     let resources_last = move || form.show_resources.get() && !form.show_network.get();
     let network_last = move || form.show_network.get() && !form.show_resources.get();
     let resources_change = Rc::clone(&core);
-    let resources_switch = toggle(
-        move || form.show_resources.get(),
-        resources_last,
-        move || {
-            let lang = form.lang.get();
-            let base = t(lang, "settings.show_resources");
-            if resources_last() {
-                format!("{base} — {}", t(lang, "settings.keep_one_hint"))
-            } else {
-                base.to_string()
-            }
-        },
-        move |checked| {
-            form.show_resources.set(checked);
-            resources_change.save();
-        },
-    );
     let network_change = Rc::clone(&core);
-    let network_last_for_label = network_last;
-    let network_switch = toggle(
-        move || form.show_network.get(),
-        network_last,
-        move || {
-            let lang = form.lang.get();
-            let base = t(lang, "settings.show_network");
-            if network_last_for_label() {
-                format!("{base} — {}", t(lang, "settings.keep_one_hint"))
-            } else {
-                base.to_string()
-            }
-        },
-        move |checked| {
-            form.show_network.set(checked);
-            network_change.save();
-        },
-    );
+    let dual_row_change = Rc::clone(&core);
 
-    let dual_row_entry = row(
-        icons::gallery_vertical_end(),
-        move || t(form.lang.get(), "settings.dual_row").to_string(),
-        dual_row,
-        false,
-    );
-    #[cfg(not(target_os = "macos"))]
-    let display_card = card()
-        .child(row(
-            icons::palette(),
-            move || t(form.lang.get(), "settings.theme").to_string(),
-            theme_row,
-            true,
-        ))
-        .child(divider())
-        .child(dual_row_entry);
-    #[cfg(target_os = "macos")]
-    let display_card = card().child(dual_row_entry);
-    let display_card = display_card
-        .child(divider())
-        .child(row(
-            icons::cpu(),
-            move || t(form.lang.get(), "settings.show_resources").to_string(),
-            resources_switch,
-            false,
-        ))
-        .child(divider())
-        .child(row(
-            icons::network(),
-            move || t(form.lang.get(), "settings.show_network").to_string(),
-            network_switch,
-            false,
-        ));
-
-    // ---- General card ----
-    let general_card = card()
-        .child(row(
+    let general_rows: Vec<AnyElement> = vec![
+        setting_card(
             icons::globe(),
             move || t(form.lang.get(), "settings.language").to_string(),
             lang_select,
-            true,
-        ))
-        .child(divider())
-        .child(row(
+        )
+        .into_element(),
+        setting_card(
             icons::refresh_cw(),
             move || t(form.lang.get(), "settings.sample_interval").to_string(),
             interval_row,
-            true,
-        ))
-        .child(divider())
-        .child(row(
+        )
+        .into_element(),
+        toggle_card(
             icons::play(),
             move || t(form.lang.get(), "settings.auto_start").to_string(),
-            auto_start,
-            false,
-        ));
+            move || form.auto_start.get(),
+            || false,
+            move |checked| auto_start_change.set_auto_start(checked),
+        )
+        .into_element(),
+    ];
+    let general_cards = card_group(general_rows);
 
-    // ---- Layout card (Windows) ----
+    #[cfg(not(target_os = "macos"))]
+    let theme_card: Option<AnyElement> = Some(
+        setting_card(
+            icons::palette(),
+            move || t(form.lang.get(), "settings.theme").to_string(),
+            theme_row,
+        )
+        .into_element(),
+    );
+    #[cfg(target_os = "macos")]
+    let theme_card: Option<AnyElement> = None;
+    let mut display_rows: Vec<AnyElement> = theme_card.into_iter().collect();
+    display_rows.push(
+        toggle_card(
+            icons::gallery_vertical_end(),
+            move || t(form.lang.get(), "settings.dual_row").to_string(),
+            move || form.dual_row.get(),
+            || false,
+            move |checked| {
+                form.dual_row.set(checked);
+                dual_row_change.save();
+            },
+        )
+        .into_element(),
+    );
+    display_rows.push(
+        toggle_card(
+            icons::cpu(),
+            move || t(form.lang.get(), "settings.show_resources").to_string(),
+            move || form.show_resources.get(),
+            resources_last,
+            move |checked| {
+                form.show_resources.set(checked);
+                resources_change.save();
+            },
+        )
+        .into_element(),
+    );
+    display_rows.push(
+        toggle_card(
+            icons::network(),
+            move || t(form.lang.get(), "settings.show_network").to_string(),
+            move || form.show_network.get(),
+            network_last,
+            move |checked| {
+                form.show_network.set(checked);
+                network_change.save();
+            },
+        )
+        .into_element(),
+    );
+    let display_cards = card_group(display_rows);
+
+    // ---- Layout section (Windows) ----
     #[cfg(windows)]
     let layout_section = {
         let core_anchor = Rc::clone(&core);
@@ -556,7 +506,7 @@ pub(crate) fn settings_view(core: &Rc<Core>) -> impl IntoElement {
             } else {
                 icons::arrow_left()
             };
-            let mut card_body = card();
+            let mut rows: Vec<AnyElement> = Vec::new();
             if !vertical {
                 if available {
                     let anchor_select = select()
@@ -606,21 +556,25 @@ pub(crate) fn settings_view(core: &Rc<Core>) -> impl IntoElement {
                             )
                             .to_string()
                         }));
-                    card_body = card_body.child(row(
-                        icons::panel_left(),
-                        move || t(form.lang.get(), "settings.anchor").to_string(),
-                        anchor_select,
-                        true,
-                    ));
+                    rows.push(
+                        setting_card(
+                            icons::panel_left(),
+                            move || t(form.lang.get(), "settings.anchor").to_string(),
+                            anchor_select,
+                        )
+                        .into_element(),
+                    );
                 } else {
-                    card_body = card_body.child(disabled_row(
-                        icons::panel_left(),
-                        move || t(form.lang.get(), "settings.anchor").to_string(),
-                        move || t(form.lang.get(), "settings.anchor_requires_centered").to_string(),
-                    ));
-                }
-                if show_margin {
-                    card_body = card_body.child(divider());
+                    rows.push(
+                        disabled_card(
+                            icons::panel_left(),
+                            move || t(form.lang.get(), "settings.anchor").to_string(),
+                            move || {
+                                t(form.lang.get(), "settings.anchor_requires_centered").to_string()
+                            },
+                        )
+                        .into_element(),
+                    );
                 }
             }
             if show_margin {
@@ -668,69 +622,53 @@ pub(crate) fn settings_view(core: &Rc<Core>) -> impl IntoElement {
                             .unwrap_or(ALLOWED_LEFT_MARGIN_PX[0]);
                         format!("{value} px")
                     }));
-                card_body = card_body.child(row(
-                    margin_icon,
-                    move || t(form.lang.get(), margin_title_key).to_string(),
-                    margin_select,
-                    true,
-                ));
+                rows.push(
+                    setting_card(
+                        margin_icon,
+                        move || t(form.lang.get(), margin_title_key).to_string(),
+                        margin_select,
+                    )
+                    .into_element(),
+                );
             }
             section(
                 icons::panel_bottom(),
                 move || t(form.lang.get(), "settings.layout").to_string(),
-                card_body,
+                card_group(rows),
             )
             .into_element()
         })
     };
 
-    // ---- Prefixes card ----
-    let prefix_card = card().child(
-        view()
-            .w_full()
-            .flex_col()
-            .gap(px(12.0))
-            .child(
-                view()
-                    .w_full()
-                    .flex_row()
-                    .gap(px(16.0))
-                    .child(prefix_cell(
-                        &core,
-                        "settings.cpu",
-                        icons::cpu(),
-                        form.prefix_cpu,
-                        "CPU",
-                    ))
-                    .child(prefix_cell(
-                        &core,
-                        "settings.mem",
-                        icons::memory_stick(),
-                        form.prefix_mem,
-                        "MEM",
-                    )),
-            )
-            .child(
-                view()
-                    .w_full()
-                    .flex_row()
-                    .gap(px(16.0))
-                    .child(prefix_cell(
-                        &core,
-                        "settings.upload",
-                        icons::arrow_up(),
-                        form.prefix_up,
-                        "↑",
-                    ))
-                    .child(prefix_cell(
-                        &core,
-                        "settings.download",
-                        icons::arrow_down(),
-                        form.prefix_down,
-                        "↓",
-                    )),
-            ),
-    );
+    // ---- Prefixes rows ----
+    let prefix_rows: Vec<AnyElement> = vec![
+        prefix_card(&core, "settings.cpu", icons::cpu(), form.prefix_cpu, "CPU").into_element(),
+        prefix_card(
+            &core,
+            "settings.mem",
+            icons::memory_stick(),
+            form.prefix_mem,
+            "MEM",
+        )
+        .into_element(),
+        prefix_card(
+            &core,
+            "settings.upload",
+            icons::arrow_up(),
+            form.prefix_up,
+            "↑",
+        )
+        .into_element(),
+        prefix_card(
+            &core,
+            "settings.download",
+            icons::arrow_down(),
+            form.prefix_down,
+            "↓",
+        )
+        .into_element(),
+    ];
+    let prefix_cards = card_group(prefix_rows);
 
     // ---- Footer: version link ----
     let version_label = format!("SysVitals {SV_BUILD_ID}");
@@ -746,27 +684,36 @@ pub(crate) fn settings_view(core: &Rc<Core>) -> impl IntoElement {
                 .on_press(|| {
                     let _answer = open_url(REPO_URL);
                 })
-                .px(px(6.0))
-                .py(px(2.0))
+                .h(px(theme::CONTROL_HEIGHT))
+                .px(px(12.0))
+                .flex_row()
+                .items_center()
+                .justify_center()
                 .rounded(px(CONTROL_RADIUS))
-                .hover(|s| s.bg(theme::divider_color()))
-                .child(text(version_label).text_size(px(12.0)).text_color(faint)),
+                .hover(|s| s.bg(theme::subtle_fill_secondary()))
+                .active(|s| s.bg(theme::subtle_fill_tertiary()))
+                .focus_visible(focus_ring)
+                .child(
+                    text(version_label)
+                        .text_size(px(theme::CAPTION_SIZE))
+                        .text_color(move || nsh_base::theme().primary),
+                ),
         );
 
     let mut body = view()
         .w_full()
         .flex_col()
-        .p(px(16.0))
-        .gap(px(12.0))
+        .p(px(theme::PAGE_PADDING))
+        .gap(px(theme::SECTION_GAP))
         .child(section(
             icons::settings(),
             move || t(form.lang.get(), "settings.general").to_string(),
-            general_card,
+            general_cards,
         ))
         .child(section(
             icons::layout_dashboard(),
             move || t(form.lang.get(), "settings.display").to_string(),
-            display_card,
+            display_cards,
         ));
     #[cfg(windows)]
     {
@@ -776,7 +723,7 @@ pub(crate) fn settings_view(core: &Rc<Core>) -> impl IntoElement {
         .child(section(
             icons::case_sensitive(),
             move || t(form.lang.get(), "settings.prefixes").to_string(),
-            prefix_card,
+            prefix_cards,
         ))
         .child(footer);
 
@@ -788,8 +735,8 @@ pub(crate) fn settings_view(core: &Rc<Core>) -> impl IntoElement {
             view()
                 .w_full()
                 .flex_shrink_0()
-                .px(px(16.0))
-                .pt(px(16.0))
+                .px(px(theme::PAGE_PADDING))
+                .pt(px(theme::PAGE_PADDING))
                 .child(banner),
         )
         .child(scroll().flex_1().w_full().child(body))
