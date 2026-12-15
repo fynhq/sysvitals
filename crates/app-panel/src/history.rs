@@ -1,6 +1,8 @@
 //! History popup lifecycle: resident hot host on Windows, one-shot popup on macOS, request loop, placement and the Windows foreground watchdog.
 
-use std::cell::{Cell, RefCell};
+#[cfg(windows)]
+use std::cell::Cell;
+use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
