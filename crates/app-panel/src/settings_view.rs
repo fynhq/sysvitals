@@ -408,7 +408,7 @@ pub(crate) fn settings_view(core: &Rc<Core>) -> impl IntoElement {
     let theme_row = {
         const KEYS: [&str; 3] = ["theme.auto", "theme.light", "theme.dark"];
         let mut row = view().flex_row().items_center().gap(px(4.0));
-        for i in 0..3 {
+        for (i, &key) in KEYS.iter().enumerate() {
             let press_core = Rc::clone(&core);
             row = row.child(icon_choice(
                 move || form.theme_idx.get() == i,
@@ -417,7 +417,7 @@ pub(crate) fn settings_view(core: &Rc<Core>) -> impl IntoElement {
                     2 => icons::moon(),
                     _ => icons::globe(),
                 },
-                move || t(form.lang.get(), KEYS[i]).to_string(),
+                move || t(form.lang.get(), key).to_string(),
                 move || {
                     form.theme_idx.set(i);
                     press_core.save();
@@ -444,7 +444,7 @@ pub(crate) fn settings_view(core: &Rc<Core>) -> impl IntoElement {
     let resources_change = Rc::clone(&core);
     let resources_switch = toggle(
         move || form.show_resources.get(),
-        resources_last.clone(),
+        resources_last,
         move || {
             let lang = form.lang.get();
             let base = t(lang, "settings.show_resources");
@@ -460,7 +460,7 @@ pub(crate) fn settings_view(core: &Rc<Core>) -> impl IntoElement {
         },
     );
     let network_change = Rc::clone(&core);
-    let network_last_for_label = network_last.clone();
+    let network_last_for_label = network_last;
     let network_switch = toggle(
         move || form.show_network.get(),
         network_last,

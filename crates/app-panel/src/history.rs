@@ -394,7 +394,7 @@ fn spawn_history_activation(win: WindowRef) {
         let mut took_foreground = false;
         while win.state().is_some() {
             polls += 1;
-            if polls == 1 || polls % 4 == 0 {
+            if polls == 1 || polls.is_multiple_of(4) {
                 if hwnd.is_none() {
                     hwnd = run_on_main_thread(platform::presenting_hwnd)
                         .await

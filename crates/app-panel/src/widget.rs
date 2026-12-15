@@ -70,6 +70,7 @@ where
 }
 
 // An icon-only segmented button (theme picker): its name is the tooltip.
+#[cfg(not(target_os = "macos"))]
 pub(crate) fn icon_choice<S, L, F>(
     selected: S,
     icon: impl Fn() -> Svg + Clone + 'static,

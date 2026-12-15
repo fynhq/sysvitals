@@ -454,7 +454,7 @@ fn history_body(inner: Rc<HistoryInner>, hover: Signal<Option<u32>>) -> AnyEleme
             .on_hover_change(move |index: &Option<u32>| hover.set(*index))
             .cross_line_class("w-px h-full bg-border")
             .text_size(px(12.0))
-            .text_color(move || dim())
+            .text_color(dim)
             .flex_1()
             .w_full()
             .child(
@@ -480,7 +480,7 @@ fn history_body(inner: Rc<HistoryInner>, hover: Signal<Option<u32>>) -> AnyEleme
                         .data(cpu_rows)
                         .x(RowAccessor::key("x"))
                         .y(RowAccessor::key("cpu"))
-                        .stroke_color(move || theme::cpu_color())
+                        .stroke_color(theme::cpu_color)
                         .stroke_width(px(1.0)),
                 )
                 .child(
@@ -488,7 +488,7 @@ fn history_body(inner: Rc<HistoryInner>, hover: Signal<Option<u32>>) -> AnyEleme
                         .data(mem_rows)
                         .x(RowAccessor::key("x"))
                         .y(RowAccessor::key("mem"))
-                        .stroke_color(move || theme::mem_color())
+                        .stroke_color(theme::mem_color)
                         .stroke_width(px(1.0)),
                 );
         }
