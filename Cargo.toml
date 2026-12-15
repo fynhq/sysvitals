@@ -68,11 +68,12 @@ sysvitals-core = { path = "crates/core" }
 sysvitals-support = { path = "crates/support" }
 
 # GPUI Kit: modern cross-platform UI framework for the settings window.
-# Pinned to the exact version; GPUI is pre-1.0 and moves fast. Shipped targets
-# are Windows and macOS only, so the Linux-only `x11` default is opted out;
-# `gpui-pre`, `component` and `assets` mirror the remaining defaults (0.12 made
-# the upstream GPUI backend a default feature, so it must be named explicitly).
-gpui-kit = { version = "=0.13.0", default-features = false, features = ["gpui-pre", "component", "assets"] }
+# Pinned to the exact version; the GPUI stack moves fast. Shipped targets are
+# Windows and macOS only, so the Linux-only `x11` default is opted out;
+# `gpui-pre`, `component` and `assets` mirror the remaining defaults (`gpui-pre`
+# selects the upstream GPUI backend and must be named explicitly; 1.0 maps it
+# to the official `gpui` 0.3.0 crate).
+gpui-kit = { version = "=1.0.0", default-features = false, features = ["gpui-pre", "component", "assets"] }
 
 # Local-time formatting for history chart labels, clipboard rows and log
 # timestamps. Default features keep the system time zone plus the embedded
