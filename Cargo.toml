@@ -29,7 +29,7 @@ publish = false
 [workspace.dependencies]
 # Single source of truth for versions; crates inherit with `workspace = true`.
 sysinfo = { version = "=0.40.5", default-features = false, features = ["system", "network"] }
-serde = { version = "=1.0.229", features = ["derive"] }
+serde = { version = "=1.0.230", features = ["derive"] }
 toml = "=1.2.3"
 anyhow = "=1.0.105"
 directories = "=6.0.0"
@@ -37,7 +37,7 @@ directories = "=6.0.0"
 sys-locale = "=0.3.2"
 # `bundled` statically embeds SQLite so there is no system-library dependency
 # on Windows/macOS. History storage is the only consumer.
-rusqlite = { version = "=0.43.0", features = ["bundled"] }
+rusqlite = { version = "=0.44.0", features = ["bundled"] }
 windows = { version = "=0.62.2", default-features = false, features = [
     "Wdk_System_SystemServices",
     "Win32_Foundation",
@@ -77,7 +77,7 @@ gpui-kit = { version = "=0.13.0", default-features = false, features = ["gpui-pr
 # Local-time formatting for history chart labels, clipboard rows and log
 # timestamps. Default features keep the system time zone plus the embedded
 # zoneinfo used on platforms without one (Windows).
-jiff = "=1.1.0"
+jiff = "=1.1.1"
 
 # Profiles: GPUI-heavy stacks run poorly in a pure debug build, and the
 # sampler must stay cheap. Keep dev optimized enough to be representative.
