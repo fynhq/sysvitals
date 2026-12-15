@@ -192,7 +192,7 @@ pub(crate) fn close_children() {
 }
 
 fn append_anchor_args(cmd: &mut std::process::Command) {
-    let Some((l, t, r, b, display)) = anchor_rect() else {
+    let Some((l, t, r, b)) = anchor_rect() else {
         return;
     };
     let l = l.to_string();
@@ -200,10 +200,6 @@ fn append_anchor_args(cmd: &mut std::process::Command) {
     let r = r.to_string();
     let b = b.to_string();
     cmd.args(["--anchor", l.as_str(), t.as_str(), r.as_str(), b.as_str()]);
-    if display != 0 {
-        let display = display.to_string();
-        cmd.args(["--anchor-monitor", display.as_str()]);
-    }
 }
 
 fn launch_panel(
@@ -235,15 +231,13 @@ fn launch_panel(
 }
 
 fn panel_request(panel: &str, action: PanelAction) -> Result<(), String> {
-    let rect = anchor_rect();
-    let anchor = rect.map(|(left, top, right, bottom, _)| AnchorRect {
+    let anchor = anchor_rect().map(|(left, top, right, bottom)| AnchorRect {
         left: left as f32,
         top: top as f32,
         right: right as f32,
         bottom: bottom as f32,
     });
-    let monitor = rect.and_then(|(_, _, _, _, display)| (display != 0).then_some(display));
-    write_panel_request(panel, action, anchor, monitor)
+    write_panel_request(panel, action, anchor)
 }
 
 pub(crate) fn launch_settings() {

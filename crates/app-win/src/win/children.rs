@@ -280,19 +280,13 @@ pub(crate) fn spawn_process(
     }
 }
 
-fn anchor_args(hwnd: HWND, with_monitor: bool) -> String {
+fn anchor_args(hwnd: HWND) -> String {
     let mut args = format!("--parent-pid {}", unsafe { GetCurrentProcessId() });
     if let Some(anchor) = window_anchor_logical(hwnd) {
         args.push_str(&format!(
             " --anchor {} {} {} {}",
             anchor[0], anchor[1], anchor[2], anchor[3]
         ));
-        if with_monitor {
-            let monitor = window_monitor_id(hwnd);
-            if monitor != 0 {
-                args.push_str(&format!(" --anchor-monitor {monitor}"));
-            }
-        }
     }
     args
 }
@@ -391,13 +385,7 @@ fn panel_request(hwnd: HWND, panel: &str, action: PanelAction) -> Result<(), Str
         right,
         bottom,
     });
-    let monitor = window_monitor_id(hwnd);
-    write_panel_request(
-        panel,
-        action,
-        anchor,
-        (monitor != 0).then_some(monitor as u64),
-    )
+    write_panel_request(panel, action, anchor)
 }
 
 pub(crate) fn prewarm_history() {
@@ -438,7 +426,7 @@ pub(crate) fn launch_settings(hwnd: HWND) {
         &SETTINGS,
         "settings",
         PANEL_EXE,
-        format!("--settings {}", anchor_args(hwnd, true)),
+        format!("--settings {}", anchor_args(hwnd)),
         WM_APP_SETTINGS_READY,
         false,
     ) {
@@ -453,7 +441,7 @@ fn launch_history(hwnd: HWND) {
         &HISTORY,
         "history",
         PANEL_EXE,
-        format!("--history {}", anchor_args(hwnd, true)),
+        format!("--history {}", anchor_args(hwnd)),
         WM_APP_HISTORY_READY,
         false,
     ) {
@@ -676,13 +664,6 @@ fn visible_task_manager() -> bool {
         Ok(hwnd) => unsafe { IsWindowVisible(hwnd) }.as_bool(),
         Err(_) => false,
     }
-}
-
-pub(crate) fn window_monitor_id(hwnd: HWND) -> i64 {
-    if let Some(ov) = overlay_by_hwnd(hwnd) {
-        return ov.monitor as i64;
-    }
-    unsafe { MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST).0 as i64 }
 }
 
 pub(crate) fn window_anchor_logical(hwnd: HWND) -> Option<[f32; 4]> {

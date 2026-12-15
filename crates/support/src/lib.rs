@@ -28,10 +28,6 @@ pub fn anchor_arg() -> Option<sysvitals_core::cli::AnchorRect> {
     sysvitals_core::cli::parse_anchor(&command_args())
 }
 
-pub fn anchor_monitor_arg() -> Option<u64> {
-    sysvitals_core::cli::parse_anchor_monitor(&command_args())
-}
-
 pub fn ready_file_arg() -> Option<std::path::PathBuf> {
     sysvitals_core::cli::parse_ready_file(&command_args())
 }
@@ -542,7 +538,6 @@ mod tests {
                 right: 101.5,
                 bottom: 42.0,
             }),
-            monitor: Some(9_001),
             requested_at_ms: 123_456,
         };
         assert_eq!(PanelRequest::decode(&request.encode()), Some(request));
@@ -553,7 +548,6 @@ mod tests {
         let request = PanelRequest {
             action: PanelAction::Toggle,
             anchor: None,
-            monitor: None,
             requested_at_ms: 7,
         };
         assert_eq!(PanelRequest::decode(&request.encode()), Some(request));
@@ -563,18 +557,19 @@ mod tests {
     fn panel_request_rejects_malformed_lines() {
         assert_eq!(PanelRequest::decode(""), None);
         assert_eq!(PanelRequest::decode("open"), None);
-        assert_eq!(PanelRequest::decode("open 1 2 3 4 0 1 extra"), None);
+        assert_eq!(PanelRequest::decode("open 1 2 3 4 1 extra"), None);
         assert_eq!(
-            PanelRequest::decode("open 5 5 5 9 0 1"),
+            PanelRequest::decode("open 5 5 5 9 1"),
             None,
             "degenerate anchor must be rejected"
         );
         assert_eq!(
-            PanelRequest::decode("open - - - x 0 1"),
+            PanelRequest::decode("open - - - x 1"),
             None,
             "incomplete no-anchor marker must be rejected"
         );
-        assert_eq!(PanelRequest::decode("close - - - - 0 1"), None);
+        assert_eq!(PanelRequest::decode("open - - - - 1 2"), None);
+        assert_eq!(PanelRequest::decode("close - - - - 1"), None);
     }
 
     fn temp_dir(tag: &str) -> std::path::PathBuf {
@@ -597,7 +592,6 @@ mod tests {
                 right: 101.0,
                 bottom: 42.0,
             }),
-            monitor: Some(7),
             requested_at_ms: unix_ms(),
         }
     }

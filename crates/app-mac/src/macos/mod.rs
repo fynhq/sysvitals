@@ -266,40 +266,39 @@ fn local_anchor_rect(rect: CocoaRect, screen: CocoaRect) -> (i64, i64, i64, i64)
     )
 }
 
-// Convert the anchor to the hosting screen's local top-left space; a global rect misplaces secondary-display panels.
-fn anchor_rect() -> Option<(i64, i64, i64, i64, u64)> {
+// Cocoa's screen space has its origin at the primary screen's bottom left; NSH panel placement uses top-left points from the primary screen's top left.
+fn global_anchor_rect(rect: CocoaRect, primary_height: f64) -> (i64, i64, i64, i64) {
+    let left = rect.x;
+    let top = primary_height - (rect.y + rect.height);
+    (
+        left.round() as i64,
+        top.round() as i64,
+        (left + rect.width).round() as i64,
+        (top + rect.height).round() as i64,
+    )
+}
+
+fn anchor_rect() -> Option<(i64, i64, i64, i64)> {
     let mtm = mtm();
     STATUS_ITEM.with(|si| {
         let item = si.borrow().clone()?;
         let button = item.button(mtm)?;
         let window = button.window()?;
         let rect = window.convertRectToScreen(button.convertRect_toView(button.bounds(), None));
-        let screen = window.screen().or_else(|| NSScreen::mainScreen(mtm))?;
-        let screen_frame = screen.frame();
-        let (left, top, right, bottom) = local_anchor_rect(
+        let primary = NSScreen::screens(mtm)
+            .firstObject()
+            .or_else(|| window.screen())
+            .or_else(|| NSScreen::mainScreen(mtm))?;
+        let (left, top, right, bottom) = global_anchor_rect(
             CocoaRect {
                 x: rect.origin.x,
                 y: rect.origin.y,
                 width: rect.size.width,
                 height: rect.size.height,
             },
-            CocoaRect {
-                x: screen_frame.origin.x,
-                y: screen_frame.origin.y,
-                width: screen_frame.size.width,
-                height: screen_frame.size.height,
-            },
+            primary.frame().size.height,
         );
-        let display_id = unsafe {
-            screen
-                .deviceDescription()
-                .objectForKey_unchecked(objc2_foundation::ns_string!("NSScreenNumber"))
-                .map_or(0u32, |number| {
-                    let raw: u32 = msg_send![number, unsignedIntValue];
-                    raw
-                })
-        };
-        Some((left, top, right, bottom, u64::from(display_id)))
+        Some((left, top, right, bottom))
     })
 }
 
@@ -504,7 +503,7 @@ pub(crate) fn run() {
 
 #[cfg(test)]
 mod tests {
-    use super::{crash_signal_line, local_anchor_rect, signal_name, CocoaRect};
+    use super::{crash_signal_line, global_anchor_rect, signal_name, CocoaRect};
 
     fn rect(x: f64, y: f64, width: f64, height: f64) -> CocoaRect {
         CocoaRect {
@@ -516,35 +515,31 @@ mod tests {
     }
 
     #[test]
-    fn anchor_is_local_to_the_hosting_screen() {
-        let screen = rect(0.0, 0.0, 2880.0, 1800.0);
+    fn anchor_on_the_primary_screen_is_top_left_relative() {
         let button = rect(2760.0, 1750.0, 120.0, 24.0);
 
-        assert_eq!(local_anchor_rect(button, screen), (2760, 26, 2880, 50));
+        assert_eq!(global_anchor_rect(button, 1800.0), (2760, 26, 2880, 50));
     }
 
     #[test]
-    fn anchor_subtracts_a_secondary_screen_origin() {
-        let screen = rect(1920.0, 1080.0, 1920.0, 1080.0);
+    fn anchor_on_a_secondary_screen_keeps_global_coordinates() {
         let button = rect(3700.0, 2120.0, 140.0, 25.0);
 
-        assert_eq!(local_anchor_rect(button, screen), (1780, 15, 1920, 40));
+        assert_eq!(global_anchor_rect(button, 1800.0), (3700, -345, 3840, -320));
     }
 
     #[test]
     fn anchor_handles_a_screen_left_of_the_primary() {
-        let screen = rect(-1920.0, 0.0, 1920.0, 1080.0);
         let button = rect(-1860.0, 1040.0, 140.0, 25.0);
 
-        assert_eq!(local_anchor_rect(button, screen), (60, 15, 200, 40));
+        assert_eq!(global_anchor_rect(button, 1080.0), (-1860, 15, -1720, 40));
     }
 
     #[test]
     fn anchor_rounds_fractional_points() {
-        let screen = rect(0.0, 0.0, 100.0, 50.0);
         let button = rect(10.4, 20.4, 20.2, 10.2);
 
-        assert_eq!(local_anchor_rect(button, screen), (10, 19, 31, 30));
+        assert_eq!(global_anchor_rect(button, 50.0), (10, 19, 31, 30));
     }
 
     #[test]

@@ -16,7 +16,6 @@ pub enum PanelAction {
 pub struct PanelRequest {
     pub action: PanelAction,
     pub anchor: Option<sysvitals_core::cli::AnchorRect>,
-    pub monitor: Option<u64>,
     pub requested_at_ms: u64,
 }
 
@@ -30,11 +29,7 @@ impl PanelRequest {
             .anchor
             .map(|a| format!("{} {} {} {}", a.left, a.top, a.right, a.bottom))
             .unwrap_or_else(|| "- - - -".to_string());
-        format!(
-            "{action} {anchor} {} {}\n",
-            self.monitor.unwrap_or(0),
-            self.requested_at_ms
-        )
+        format!("{action} {anchor} {}\n", self.requested_at_ms)
     }
 
     pub fn decode(text: &str) -> Option<Self> {
@@ -45,14 +40,13 @@ impl PanelRequest {
             _ => return None,
         };
         let left = parts.next()?;
-        let (anchor, monitor, requested_at_ms) = if left == "-" {
+        let (anchor, requested_at_ms) = if left == "-" {
             for _ in 0..3 {
                 if parts.next()? != "-" {
                     return None;
                 }
             }
-            let monitor = parse_monitor(parts.next()?)?;
-            (None, monitor, parts.next()?.parse::<u64>().ok()?)
+            (None, parts.next()?.parse::<u64>().ok()?)
         } else {
             let left = parse_coord(left)?;
             let top = parse_coord(parts.next()?)?;
@@ -61,7 +55,6 @@ impl PanelRequest {
             if right <= left || bottom <= top {
                 return None;
             }
-            let monitor = parse_monitor(parts.next()?)?;
             (
                 Some(sysvitals_core::cli::AnchorRect {
                     left,
@@ -69,7 +62,6 @@ impl PanelRequest {
                     right,
                     bottom,
                 }),
-                monitor,
                 parts.next()?.parse::<u64>().ok()?,
             )
         };
@@ -79,7 +71,6 @@ impl PanelRequest {
         Some(Self {
             action,
             anchor,
-            monitor,
             requested_at_ms,
         })
     }
@@ -99,11 +90,6 @@ fn parse_coord(value: &str) -> Option<f32> {
     value.is_finite().then_some(value)
 }
 
-fn parse_monitor(value: &str) -> Option<Option<u64>> {
-    let monitor = value.parse::<u64>().ok()?;
-    Some((monitor != 0).then_some(monitor))
-}
-
 pub fn unix_ms() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -121,7 +107,6 @@ pub fn write_panel_request(
     panel: &str,
     action: PanelAction,
     anchor: Option<sysvitals_core::cli::AnchorRect>,
-    monitor: Option<u64>,
 ) -> Result<(), String> {
     let dir = panels_dir()?;
     std::fs::create_dir_all(&dir)
@@ -132,7 +117,6 @@ pub fn write_panel_request(
         PanelRequest {
             action,
             anchor,
-            monitor,
             requested_at_ms: unix_ms(),
         },
     )

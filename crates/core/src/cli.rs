@@ -31,11 +31,6 @@ pub fn parse_anchor(args: &[String]) -> Option<AnchorRect> {
     })
 }
 
-pub fn parse_anchor_monitor(args: &[String]) -> Option<u64> {
-    let raw: u64 = flag_value(args, "--anchor-monitor")?.trim().parse().ok()?;
-    (raw != 0).then_some(raw)
-}
-
 pub fn parse_parent_pid(args: &[String]) -> Option<u32> {
     let pid: u32 = flag_value(args, "--parent-pid")?.parse().ok()?;
     (pid != 0).then_some(pid)
@@ -128,18 +123,6 @@ mod tests {
             "the indicator formats this value itself, so padding stays rejected"
         );
         assert!(parse_parent_pid(&args(&["--anchor", "1", "2", "3", "4"])).is_none());
-    }
-
-    #[test]
-    fn anchor_monitor_parses_and_rejects_zero() {
-        assert_eq!(
-            parse_anchor_monitor(&args(&["--anchor-monitor", "12345"])),
-            Some(12345)
-        );
-        assert!(parse_anchor_monitor(&args(&["--anchor-monitor", "0"])).is_none());
-        assert!(parse_anchor_monitor(&args(&["--anchor-monitor", "-1"])).is_none());
-        assert!(parse_anchor_monitor(&args(&["--anchor-monitor"])).is_none());
-        assert!(parse_anchor_monitor(&args(&["--anchor", "1", "2", "3", "4"])).is_none());
     }
 
     #[test]

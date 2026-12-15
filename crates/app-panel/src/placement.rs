@@ -25,9 +25,8 @@ fn rect_of(bounds: &Bounds<Points>) -> Rect {
     )
 }
 
-// The display for `anchor` (`monitor` is the indicator's native handle and
-// does not map to NSH's display ids): the one whose bounds contain the
-// anchor centre, else whose visible area does, else the primary display.
+// The display for `anchor`: the one whose bounds contain the anchor centre,
+// else whose visible area does, else the primary display.
 pub(crate) fn display_for_anchor<'a>(
     anchor: Option<&AnchorRect>,
     displays: &'a [Display],
