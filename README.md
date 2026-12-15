@@ -6,7 +6,7 @@
 
 SysVitals is a lightweight CPU / memory / network monitor for the Windows taskbar and macOS menu bar. It shows live percentages and transfer rates, follows system font, DPI, and light/dark appearance, and opens a CPU / memory history chart when clicked.
 
-The status bar is thin native code and stays small — about 10 MB on Windows 11, release build with default settings. It runs on Windows 10 2004+ / 11 (x64, arm64) and macOS 13+ (Apple Silicon, Intel).
+The status bar is thin native code and stays small — about 10 MB on Windows 11, release build with default settings. It runs on Windows 10 2004+ / 11 (x64, arm64) and macOS 14+ (Apple Silicon, Intel).
 
 English | [中文](doc/README.zh.md) | [Русский](doc/README.ru.md) | [Español](doc/README.es.md) | [日本語](doc/README.ja.md) | [한국어](doc/README.ko.md) | [Français](doc/README.fr.md) | [Português](doc/README.pt.md) | [Deutsch](doc/README.de.md)
 

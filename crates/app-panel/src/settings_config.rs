@@ -1,12 +1,11 @@
 //! Settings config load/save and corrupt-file backup.
 
-use super::*;
+use std::path::{Path, PathBuf};
 
-// Move a corrupt config aside before the settings window can overwrite it with defaults.
-pub(crate) fn backup_corrupt_config(
-    path: &std::path::Path,
-    reason: &str,
-) -> Option<std::path::PathBuf> {
+use sysvitals_core::Config;
+use sysvitals_support::{log_event, log_sanitize_issues};
+
+pub(crate) fn backup_corrupt_config(path: &Path, reason: &str) -> Option<PathBuf> {
     let stamp = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_nanos())
@@ -39,8 +38,9 @@ pub(crate) fn backup_corrupt_config(
     }
 }
 
+#[derive(Clone)]
 pub(crate) enum ConfigLoadNotice {
-    ResetAfterBackup { backup: std::path::PathBuf },
+    ResetAfterBackup { backup: PathBuf },
     ReadFailed,
 }
 
@@ -65,7 +65,7 @@ pub(crate) fn load_config_with_backup() -> LoadedConfig {
     load_config_at(&path)
 }
 
-fn load_config_at(path: &std::path::Path) -> LoadedConfig {
+pub(crate) fn load_config_at(path: &Path) -> LoadedConfig {
     let text = match std::fs::read_to_string(path) {
         Ok(text) => text,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
@@ -99,7 +99,7 @@ fn load_config_at(path: &std::path::Path) -> LoadedConfig {
     };
     match Config::from_toml_str(&text) {
         Ok((cfg, issues)) => {
-            sysvitals_panel::log_sanitize_issues("settings: config repair", &issues);
+            log_sanitize_issues("settings: config repair", &issues);
             log_event(
                 "INFO",
                 &format!("settings: config loaded from {}", path.display()),
@@ -114,7 +114,7 @@ fn load_config_at(path: &std::path::Path) -> LoadedConfig {
     }
 }
 
-fn reset_after_backup(path: &std::path::Path, reason: &str) -> LoadedConfig {
+fn reset_after_backup(path: &Path, reason: &str) -> LoadedConfig {
     match backup_corrupt_config(path, reason) {
         Some(backup) => LoadedConfig {
             config: Config::default(),

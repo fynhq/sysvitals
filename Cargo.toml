@@ -4,24 +4,22 @@ members = [
     "crates/core",
     "crates/support",
     "crates/build-support",
-    "crates/panel-support",
     "crates/app-win",
     "crates/app-mac",
     "crates/app-panel",
-    "crates/app-settings",
-    "crates/app-history",
 ]
 
 # Plain `cargo build|test|check` only touches cross-platform crates.
-# Platform crates (app-win / app-mac / app-settings / app-history) are built
-# explicitly with `-p`, so a Linux host never fails on `windows`/`objc2`/GPUI
-# dependencies.
+# The platform crates (app-win / app-mac) are built explicitly with `-p`, so a
+# Linux host never fails on `windows`/`objc2` dependencies. app-panel is a
+# Native Shell app built by `nsh package` on the platform runners.
 default-members = ["crates/core", "crates/support"]
 
 [workspace.package]
 version = "0.5.5"
 edition = "2021"
-rust-version = "1.95"
+# nsh-core 0.9 (the panel UI engine) requires Rust 1.97.
+rust-version = "1.97"
 license = "MIT"
 repository = "https://github.com/fynhq/sysvitals"
 publish = false
@@ -67,20 +65,12 @@ windows = { version = "=0.62.2", default-features = false, features = [
 sysvitals-core = { path = "crates/core" }
 sysvitals-support = { path = "crates/support" }
 
-# GPUI Kit: modern cross-platform UI framework for the settings window.
-# Pinned to the exact version; the GPUI stack moves fast. Shipped targets are
-# Windows and macOS only, so the Linux-only `x11` default is opted out;
-# `gpui-pre`, `component` and `assets` mirror the remaining defaults (`gpui-pre`
-# selects the upstream GPUI backend and must be named explicitly; 1.0 maps it
-# to the official `gpui` 0.3.0 crate).
-gpui-kit = { version = "=1.0.0", default-features = false, features = ["gpui-pre", "component", "assets"] }
-
 # Local-time formatting for history chart labels, clipboard rows and log
 # timestamps. Default features keep the system time zone plus the embedded
 # zoneinfo used on platforms without one (Windows).
 jiff = "=1.1.1"
 
-# Profiles: GPUI-heavy stacks run poorly in a pure debug build, and the
+# Profiles: UI-heavy stacks run poorly in a pure debug build, and the
 # sampler must stay cheap. Keep dev optimized enough to be representative.
 [profile.dev]
 opt-level = 1

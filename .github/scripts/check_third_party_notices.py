@@ -18,14 +18,12 @@ TARGETS = [
     "aarch64-apple-darwin",
     "x86_64-apple-darwin",
 ]
-ROOTS = ["app-win", "app-settings", "app-history", "app-mac"]
+ROOTS = ["app-win", "app-panel", "app-mac"]
 OWN = {
     "app-win",
-    "app-settings",
-    "app-history",
+    "app-panel",
     "app-mac",
     "sysvitals-core",
-    "sysvitals-panel",
     "sysvitals-support",
 }
 FINGERPRINT_RE = re.compile(r"Dependency-set fingerprint:\s*([0-9a-f]{64})")

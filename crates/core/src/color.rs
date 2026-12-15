@@ -1,4 +1,4 @@
-//! Perceptual color helpers for the GPUI panels.
+//! Perceptual color helpers for the panels.
 
 pub fn abgr_to_rgb(abgr: u32) -> u32 {
     ((abgr & 0xFF) << 16) | (abgr & 0xFF00) | ((abgr >> 16) & 0xFF)
@@ -26,7 +26,7 @@ pub fn prefers_dark_foreground(hex: u32) -> bool {
     contrast_black > contrast_white * 1.15
 }
 
-// Hue, saturation and lightness are each 0..=1, the range a GPUI `hsla` call expects.
+// Hue, saturation and lightness are each 0..=1, the range an `hsla` call expects.
 pub fn rgb_to_hsl(red: u8, green: u8, blue: u8) -> (f32, f32, f32) {
     let r = f32::from(red) / 255.0;
     let g = f32::from(green) / 255.0;

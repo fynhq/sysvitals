@@ -3,6 +3,10 @@
 /target/
 **/target/
 
+# NSH generated workspaces, type declarations and package output
+/.nsh/
+**/.nsh/
+
 # Python bytecode from local helper scripts
 __pycache__/
 *.pyc

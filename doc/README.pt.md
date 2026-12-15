@@ -6,7 +6,7 @@
 
 SysVitals é um monitor leve de CPU / memória / rede para a barra de tarefas do Windows e a barra de menus do macOS. Ele exibe percentuais e velocidades de transferência em tempo real, acompanha a fonte, o DPI e a aparência clara/escura do sistema e abre um gráfico de histórico de CPU / memória ao clicar.
 
-A barra de status usa código nativo leve e permanece pequena: cerca de 10 MB no Windows 11, build release com as configurações padrão. Funciona no Windows 10 2004+ / 11 (x64, arm64) e no macOS 13+ (Apple Silicon, Intel).
+A barra de status usa código nativo leve e permanece pequena: cerca de 10 MB no Windows 11, build release com as configurações padrão. Funciona no Windows 10 2004+ / 11 (x64, arm64) e no macOS 14+ (Apple Silicon, Intel).
 
 [English](../README.md) | [中文](README.zh.md) | [Русский](README.ru.md) | [Español](README.es.md) | [日本語](README.ja.md) | [한국어](README.ko.md) | [Français](README.fr.md) | Português | [Deutsch](README.de.md)
 

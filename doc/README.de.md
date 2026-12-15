@@ -6,7 +6,7 @@
 
 SysVitals ist ein schlanker CPU-/Arbeitsspeicher-/Netzwerk-Monitor für die Windows-Taskleiste und die macOS-Menüleiste. Er zeigt Live-Prozentsätze und Übertragungsraten, folgt Systemschrift, DPI und hellem/dunklem Erscheinungsbild und öffnet per Klick einen CPU-/Arbeitsspeicher-Verlaufsgraphen.
 
-Die Statusleiste besteht aus schlankem nativem Code und bleibt klein — etwa 10 MB unter Windows 11, Release-Build mit Standardeinstellungen. Läuft unter Windows 10 2004+ / 11 (x64, arm64) und macOS 13+ (Apple Silicon, Intel).
+Die Statusleiste besteht aus schlankem nativem Code und bleibt klein — etwa 10 MB unter Windows 11, Release-Build mit Standardeinstellungen. Läuft unter Windows 10 2004+ / 11 (x64, arm64) und macOS 14+ (Apple Silicon, Intel).
 
 [English](../README.md) | [中文](README.zh.md) | [Русский](README.ru.md) | [Español](README.es.md) | [日本語](README.ja.md) | [한국어](README.ko.md) | [Français](README.fr.md) | [Português](README.pt.md) | Deutsch
 

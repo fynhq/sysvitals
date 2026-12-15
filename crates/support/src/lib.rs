@@ -1,4 +1,4 @@
-//! GPUI-free shared helpers for every SysVitals process.
+//! Shared helpers for every SysVitals process.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock};

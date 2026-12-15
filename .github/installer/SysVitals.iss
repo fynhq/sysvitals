@@ -83,10 +83,13 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 ; Older releases shipped separate settings/history executables.
 Type: files; Name: "{app}\SysVitalsSettings.exe"
 Type: files; Name: "{app}\SysVitalsHistory.exe"
+; The NSH panel payload is replaced as a whole so stale assets never linger.
+Type: filesandordirs; Name: "{app}\nsh"
 
 [Files]
 Source: "{#SourceDir}\SysVitals.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#SourceDir}\SysVitalsPanel.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#SourceDir}\nsh\*"; DestDir: "{app}\nsh"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "{#SourceDir}\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#SourceDir}\THIRD_PARTY_NOTICES.md"; DestDir: "{app}"; Flags: ignoreversion
 

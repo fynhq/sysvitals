@@ -6,7 +6,7 @@
 
 SysVitals は Windows タスクバー / macOS メニューバー向けの軽量な CPU・メモリ・ネットワークモニターです。使用率と通信速度をリアルタイム表示し、システムのフォント・DPI・ライト/ダーク表示に追従します。クリックすると CPU / メモリの履歴グラフが開きます。
 
-ステータスバーは軽量なネイティブコードで描画され、常駐サイズは小さく抑えられています（Windows 11、既定設定のリリースビルドで約 10 MB）。Windows 10 2004+ / 11（x64、arm64）と macOS 13+（Apple Silicon、Intel）で動作します。
+ステータスバーは軽量なネイティブコードで描画され、常駐サイズは小さく抑えられています（Windows 11、既定設定のリリースビルドで約 10 MB）。Windows 10 2004+ / 11（x64、arm64）と macOS 14+（Apple Silicon、Intel）で動作します。
 
 [English](../README.md) | [中文](README.zh.md) | [Русский](README.ru.md) | [Español](README.es.md) | 日本語 | [한국어](README.ko.md) | [Français](README.fr.md) | [Português](README.pt.md) | [Deutsch](README.de.md)
 

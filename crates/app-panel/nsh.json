@@ -1,0 +1,13 @@
+{
+  "name": "SysVitalsPanel",
+  "id": "io.github.fynhq.sysvitals.panel",
+  "version": "0.5.5",
+  "build": 1,
+  "appearance": "system",
+  "rust": ".",
+  "root": "App",
+  "theme": "theme.json",
+  "macos": {
+    "activationPolicy": "accessory"
+  }
+}

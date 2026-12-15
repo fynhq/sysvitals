@@ -1,4 +1,4 @@
-//! Backdrop-material fallback rules for GPUI panels.
+//! Backdrop-material fallback rules for the panels.
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub enum Material {

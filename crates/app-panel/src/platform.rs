@@ -1,0 +1,234 @@
+//! Platform-specific window and system probes for the panels.
+
+#[cfg_attr(not(any(windows, target_os = "macos")), allow(unused_imports))]
+use nsh_core::prelude::*;
+
+// Enables per-monitor DPI awareness for the process (Windows).
+#[cfg(windows)]
+pub fn set_per_monitor_dpi_aware() {
+    use windows::Win32::UI::HiDpi::{
+        SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
+    };
+    // SAFETY: plain call with a constant context; ignored when NSH set it already.
+    unsafe {
+        let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+    }
+}
+
+#[cfg(not(windows))]
+pub fn set_per_monitor_dpi_aware() {}
+
+// Whether the taskbar is on the left or right edge (Windows).
+#[cfg(windows)]
+pub fn taskbar_is_vertical() -> bool {
+    use windows::Win32::UI::Shell::{
+        SHAppBarMessage, ABE_LEFT, ABE_RIGHT, ABM_GETTASKBARPOS, APPBARDATA,
+    };
+    use windows::Win32::UI::WindowsAndMessaging::{
+        GetSystemMetrics, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN,
+        SM_YVIRTUALSCREEN,
+    };
+    let mut abd = APPBARDATA {
+        cbSize: std::mem::size_of::<APPBARDATA>() as u32,
+        ..Default::default()
+    };
+    // SAFETY: a local APPBARDATA with its cbSize set.
+    if unsafe { SHAppBarMessage(ABM_GETTASKBARPOS, &mut abd) } == 0 {
+        return false;
+    }
+    // SAFETY: plain metric queries.
+    let (vx, vy, vw, vh) = unsafe {
+        (
+            GetSystemMetrics(SM_XVIRTUALSCREEN),
+            GetSystemMetrics(SM_YVIRTUALSCREEN),
+            GetSystemMetrics(SM_CXVIRTUALSCREEN),
+            GetSystemMetrics(SM_CYVIRTUALSCREEN),
+        )
+    };
+    if abd.rc.bottom <= vy || abd.rc.top >= vy + vh || abd.rc.right <= vx || abd.rc.left >= vx + vw
+    {
+        return false;
+    }
+    abd.uEdge == ABE_LEFT || abd.uEdge == ABE_RIGHT
+}
+
+#[cfg(not(windows))]
+pub fn taskbar_is_vertical() -> bool {
+    false
+}
+
+// Whether the Windows 11 centered taskbar makes the anchor choice available.
+#[cfg(windows)]
+pub fn layout_available() -> bool {
+    sysvitals_support::taskbar_al() == Some(1)
+}
+
+#[cfg(not(windows))]
+pub fn layout_available() -> bool {
+    false
+}
+
+// Releases the process working set after the resident history host has been
+// windowless for a moment (Windows).
+#[cfg(windows)]
+pub fn trim_working_set() {
+    use windows::Win32::System::Threading::{GetCurrentProcess, SetProcessWorkingSetSize};
+    // SAFETY: the pseudo-handle refers to this process; -1 sizes request a trim.
+    unsafe {
+        let _ = SetProcessWorkingSetSize(GetCurrentProcess(), usize::MAX, usize::MAX);
+    }
+}
+
+// The top-level window NSH shows for the running surface (Windows only),
+// from a main-thread task.
+#[cfg(windows)]
+pub fn presenting_hwnd() -> Option<isize> {
+    nsh_platform_windows::presenting_window().map(|hwnd| hwnd.0 as isize)
+}
+
+// Windows denies `SetForegroundWindow` to a long-lived host that did not
+// receive the last input, so borrow the foreground thread's input state while
+// bringing the popup forward.
+#[cfg(windows)]
+pub fn take_window_foreground(raw: isize) -> bool {
+    use windows::Win32::Foundation::HWND;
+    use windows::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId};
+    use windows::Win32::UI::WindowsAndMessaging::{
+        GetForegroundWindow, GetWindowThreadProcessId, IsHungAppWindow, SetForegroundWindow,
+    };
+    let hwnd = HWND(raw as *mut core::ffi::c_void);
+    // SAFETY: every handle comes from the OS in this scope and attach/detach stay paired.
+    unsafe {
+        let foreground = GetForegroundWindow();
+        if foreground == hwnd {
+            return true;
+        }
+        // Attaching to a hung thread would stall this one, so leave the popup unfocused instead.
+        if !foreground.is_invalid() && IsHungAppWindow(foreground).as_bool() {
+            return false;
+        }
+        let current = GetCurrentThreadId();
+        let owner = GetWindowThreadProcessId(foreground, None);
+        if owner == 0 || owner == current || !AttachThreadInput(current, owner, true).as_bool() {
+            return SetForegroundWindow(hwnd).as_bool();
+        }
+        let taken = SetForegroundWindow(hwnd).as_bool();
+        let _ = AttachThreadInput(current, owner, false);
+        taken
+    }
+}
+
+// Whether `raw` is the system foreground window (Windows); close rules compare
+// against this rather than thread-local activation state.
+#[cfg(windows)]
+pub fn window_has_foreground(raw: isize) -> bool {
+    use windows::Win32::Foundation::HWND;
+    use windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow;
+    let hwnd = HWND(raw as *mut core::ffi::c_void);
+    // SAFETY: GetForegroundWindow returns a borrowed handle that is only compared.
+    unsafe { GetForegroundWindow() == hwnd }
+}
+
+// The system foreground window, for close diagnostics.
+#[cfg(windows)]
+pub fn foreground_window_description() -> String {
+    use windows::Win32::UI::WindowsAndMessaging::{
+        GetClassNameW, GetForegroundWindow, GetWindowTextW, GetWindowThreadProcessId,
+    };
+    // SAFETY: both text buffers belong to this call and the returned handles are only inspected.
+    unsafe {
+        let hwnd = GetForegroundWindow();
+        if hwnd.is_invalid() {
+            return "none".to_string();
+        }
+        let mut class = [0u16; 128];
+        let class_len = GetClassNameW(hwnd, &mut class).max(0) as usize;
+        let mut title = [0u16; 256];
+        let title_len = GetWindowTextW(hwnd, &mut title).max(0) as usize;
+        let mut pid = 0u32;
+        GetWindowThreadProcessId(hwnd, Some(&mut pid));
+        format!(
+            "hwnd=0x{:x} pid={pid} class='{}' title='{}'",
+            hwnd.0 as isize,
+            String::from_utf16_lossy(&class[..class_len]),
+            String::from_utf16_lossy(&title[..title_len]),
+        )
+    }
+}
+
+// Watches the indicator process that launched this panel and exits when it
+// is gone, so a hard-killed indicator never leaves an orphan panel behind.
+pub fn watch_parent(label: &'static str) {
+    #[cfg(target_os = "macos")]
+    use std::time::Duration;
+    let Some(pid) = sysvitals_support::parent_pid_arg() else {
+        return;
+    };
+    #[cfg(windows)]
+    {
+        let parent = match sysvitals_support::ParentProcess::open(pid) {
+            Ok(parent) => parent,
+            Err(error) => {
+                sysvitals_support::log_event(
+                    "WARN",
+                    &format!("{label}: parent process unavailable: {error}; exiting"),
+                );
+                quit();
+                return;
+            }
+        };
+        sysvitals_support::log_event("INFO", &format!("{label}: watching parent pid {pid}"));
+        spawn(async move {
+            loop {
+                timer(Duration::from_secs(1)).await;
+                if parent.exited() {
+                    sysvitals_support::log_event(
+                        "INFO",
+                        &format!("{label}: parent process gone; exiting"),
+                    );
+                    quit();
+                    break;
+                }
+            }
+        });
+    }
+    #[cfg(target_os = "macos")]
+    {
+        sysvitals_support::log_event("INFO", &format!("{label}: watching parent pid {pid}"));
+        spawn(async move {
+            loop {
+                timer(Duration::from_secs(1)).await;
+                // SAFETY: signal 0 only probes whether the process exists.
+                let gone = unsafe { libc::kill(pid as i32, 0) } != 0
+                    && std::io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH);
+                if gone {
+                    sysvitals_support::log_event(
+                        "INFO",
+                        &format!("{label}: parent process gone; exiting"),
+                    );
+                    quit();
+                    break;
+                }
+            }
+        });
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
+    let _ = (pid, label);
+}
+
+// Brings the Settings window's process into the Dock on macOS (Regular
+// activation policy); History keeps the accessory policy from `nsh.json`.
+pub async fn activate_regular_policy() {
+    #[cfg(target_os = "macos")]
+    {
+        let _ = run_on_main_thread(|| {
+            use objc2::MainThreadMarker;
+            use objc2_app_kit::{NSApplication, NSApplicationActivationPolicy};
+            if let Some(mtm) = MainThreadMarker::new() {
+                NSApplication::sharedApplication(mtm)
+                    .setActivationPolicy(NSApplicationActivationPolicy::Regular);
+            }
+        })
+        .await;
+    }
+}

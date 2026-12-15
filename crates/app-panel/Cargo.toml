@@ -1,6 +1,6 @@
 [package]
 name = "app-panel"
-description = "Single GPUI panel executable for SysVitals; dispatches to the settings window or the history popup."
+description = "NSH (Native Shell) panel host for SysVitals: the settings window and the history popup."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -8,18 +8,29 @@ license.workspace = true
 repository.workspace = true
 publish.workspace = true
 
-# One executable serves both panel modes so the GPUI stack is linked once.
-# The indicator still starts two separate processes: `--settings` (one-shot)
-# and `--history` (resident on Windows).
+# Native Shell app (nsh.json `"root": "App"`): the library holds the root
+# component and the panel UI; `nsh package` builds the SysVitalsPanel runner
+# around it (no GPUI, no QuickJS). Kept out of default-members so the Linux
+# quality job skips it.
 
 [dependencies]
-app-settings = { path = "../app-settings" }
-app-history = { path = "../app-history" }
+sysvitals-core = { workspace = true }
 sysvitals-support = { workspace = true }
+nsh-core = { version = "=0.9.0", features = ["svg"] }
+nsh-base = { version = "=0.9.0", default-features = false, features = ["plot"] }
 
-[build-dependencies]
-sysvitals-build = { path = "../build-support" }
+[target.'cfg(windows)'.dependencies]
+# Foreground arbitration and DPI/taskbar probes share the registry crate the
+# indicators already pin; nsh-platform-windows exposes the NSH window handle.
+windows = { workspace = true }
+nsh-platform-windows = { version = "=0.9.0", default-features = false }
 
-[[bin]]
-name = "SysVitalsPanel"
-path = "src/main.rs"
+[target.'cfg(target_os = "macos")'.dependencies]
+libc = "=0.2.191"
+objc2 = "=0.6.5"
+objc2-app-kit = { version = "=0.3.2", default-features = false, features = [
+    "NSApplication",
+    "NSColor",
+    "NSColorSpace",
+    "objc2-core-foundation",
+] }

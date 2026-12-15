@@ -6,7 +6,7 @@
 
 SysVitals는 Windows 작업 표시줄과 macOS 메뉴 막대를 위한 가벼운 CPU / 메모리 / 네트워크 모니터입니다. 실시간 사용률과 전송 속도를 표시하고, 시스템 글꼴·DPI·밝은/어두운 테마를 따르며, 클릭하면 CPU / 메모리 기록 차트가 열립니다.
 
-상태 표시줄은 가벼운 네이티브 코드로 그려지며 상주 크기가 작습니다. Windows 11에서 기본 설정의 릴리스 빌드 기준 약 10 MB입니다. Windows 10 2004+ / 11(x64, arm64)과 macOS 13+(Apple Silicon, Intel)에서 동작합니다.
+상태 표시줄은 가벼운 네이티브 코드로 그려지며 상주 크기가 작습니다. Windows 11에서 기본 설정의 릴리스 빌드 기준 약 10 MB입니다. Windows 10 2004+ / 11(x64, arm64)과 macOS 14+(Apple Silicon, Intel)에서 동작합니다.
 
 [English](../README.md) | [中文](README.zh.md) | [Русский](README.ru.md) | [Español](README.es.md) | [日本語](README.ja.md) | 한국어 | [Français](README.fr.md) | [Português](README.pt.md) | [Deutsch](README.de.md)
 
