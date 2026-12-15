@@ -32,5 +32,7 @@ objc2-app-kit = { version = "=0.3.2", default-features = false, features = [
     "NSApplication",
     "NSColor",
     "NSColorSpace",
+    "NSResponder",
+    "NSRunningApplication",
     "objc2-core-foundation",
 ] }
