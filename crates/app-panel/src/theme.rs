@@ -35,10 +35,11 @@ fn detect_material() -> bool {
         sysvitals_support::hkcu_dword(sysvitals_support::PERSONALIZE_KEY, "EnableTransparency")
             .map(|v| v != 0)
             .unwrap_or(true);
+    // NSH draws the system backdrop only on Windows 11 22H2 (build 22621) and later.
     sysvitals_core::backdrop::choose_windows_material(
         sysvitals_support::os_build_number(),
         transparency,
-    ) != Material::Opaque
+    ) == Material::Mica
 }
 
 #[cfg(target_os = "macos")]
@@ -197,6 +198,12 @@ pub async fn accent_on_main() -> Option<u32> {
     }
 }
 
+// Windows draws Latin text in Segoe UI (Variable from Windows 11) with YaHei
+// UI for CJK; the system message font alone is YaHei and its Latin glyphs do
+// not match the native title bar.
+#[cfg(windows)]
+const WINDOWS_FONT_STACK: &str = "Segoe UI Variable, Segoe UI, Microsoft YaHei UI, sans-serif";
+
 // Applies the app theme tokens, with `accent` (if any) in place of the
 // theme's default primary color.
 pub fn apply_tokens(accent: Option<u32>) {
@@ -205,7 +212,15 @@ pub fn apply_tokens(accent: Option<u32>) {
         None => THEME_JSON.to_owned(),
     };
     match nsh_base::tokens_of(Some(&json)) {
-        Ok(tokens) => set_tokens(tokens),
+        Ok(tokens) => {
+            #[cfg(windows)]
+            let tokens = {
+                let mut tokens = tokens;
+                tokens.set_font(nsh_core::element::FONT_SANS, WINDOWS_FONT_STACK);
+                tokens
+            };
+            set_tokens(tokens);
+        }
         Err(error) => log_event("WARN", &format!("panel: theme tokens rejected: {error}")),
     }
 }

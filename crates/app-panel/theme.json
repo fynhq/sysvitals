@@ -1,8 +1,7 @@
 {
   "cssVars": {
     "theme": {
-      "radius": "6px",
-      "font-sans": "system-ui, sans-serif"
+      "radius": "6px"
     },
     "light": {
       "background": "#fbfbfb",

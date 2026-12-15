@@ -309,11 +309,18 @@ fn open_history_window(
     attrs.close_on_escape = Some(true);
     attrs.close_on_blur = Some(true);
     attrs.backdrop = if theme::material_available() {
-        if anchored {
-            // The system's popover material on macOS; Acrylic on Windows 11 22H2+.
-            Some(Backdrop::Popover)
-        } else {
+        // Windows draws Popover as Acrylic, which reads gray next to Mica; use Mica for the popup there too.
+        #[cfg(windows)]
+        {
             Some(Backdrop::Window)
+        }
+        #[cfg(not(windows))]
+        {
+            Some(if anchored {
+                Backdrop::Popover
+            } else {
+                Backdrop::Window
+            })
         }
     } else {
         None
@@ -403,6 +410,7 @@ fn spawn_history_activation(win: WindowRef) {
                         .filter(|h| *h != 0);
                 }
                 if let Some(h) = hwnd {
+                    platform::round_window(h);
                     let took = run_on_main_thread(move || platform::take_window_foreground(h))
                         .await
                         .unwrap_or(false);

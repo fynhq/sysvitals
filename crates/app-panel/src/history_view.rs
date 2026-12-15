@@ -770,8 +770,8 @@ pub(crate) fn history_view(lang: Signal<Language>) -> impl IntoElement {
         .on_press(move || {
             copy_inner.copy_csv();
         })
-        .h(px(26.0))
-        .px(px(8.0))
+        .h(px(28.0))
+        .px(px(10.0))
         .flex_row()
         .items_center()
         .gap(px(4.0))

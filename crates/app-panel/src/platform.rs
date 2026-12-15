@@ -90,6 +90,25 @@ pub fn presenting_hwnd() -> Option<isize> {
     nsh_platform_windows::presenting_window().map(|hwnd| hwnd.0 as isize)
 }
 
+// Rounds a borderless panel's corners; DWM's default leaves frameless windows square.
+#[cfg(windows)]
+pub fn round_window(raw: isize) {
+    use windows::Win32::Foundation::HWND;
+    use windows::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_WINDOW_CORNER_PREFERENCE};
+    let hwnd = HWND(raw as *mut core::ffi::c_void);
+    // DWMWCP_ROUND
+    let preference: i32 = 2;
+    // SAFETY: an i32 attribute on a live window handle.
+    unsafe {
+        let _ = DwmSetWindowAttribute(
+            hwnd,
+            DWMWA_WINDOW_CORNER_PREFERENCE,
+            (&raw const preference).cast(),
+            std::mem::size_of::<i32>() as u32,
+        );
+    }
+}
+
 // Windows denies `SetForegroundWindow` to a long-lived host that did not
 // receive the last input, so borrow the foreground thread's input state while
 // bringing the popup forward.

@@ -37,8 +37,8 @@ where
     button()
         .selected(selected)
         .on_press(on_press)
-        .h(px(26.0))
-        .px(px(8.0))
+        .h(px(28.0))
+        .px(px(10.0))
         .flex_row()
         .items_center()
         .gap(px(4.0))
@@ -55,7 +55,7 @@ where
             if sel_border() {
                 nsh_base::theme().primary
             } else {
-                theme::control_bg()
+                theme::control_border()
             }
         })
         .hover(|s| s.opacity(0.9))
@@ -92,7 +92,7 @@ where
         .accessibility_label(move || SharedString::from(a11y()))
         .tooltip(text(tip).text_size(px(12.0)))
         .on_press(on_press)
-        .h(px(26.0))
+        .h(px(28.0))
         .px(px(8.0))
         .flex_row()
         .items_center()
@@ -109,7 +109,7 @@ where
             if sel_border() {
                 nsh_base::theme().primary
             } else {
-                theme::control_bg()
+                theme::control_border()
             }
         })
         .hover(|s| s.opacity(0.9))
