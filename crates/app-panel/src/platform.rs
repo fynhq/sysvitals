@@ -135,6 +135,89 @@ pub fn history_hwnd() -> Option<isize> {
     history_window()
 }
 
+// The Settings window's own top-level window in this process: the only
+// visible NSH window whose caption icon has not been removed yet.
+#[cfg(windows)]
+fn settings_window() -> Option<isize> {
+    use windows::core::BOOL;
+    use windows::Win32::Foundation::{HWND, LPARAM};
+    use windows::Win32::UI::WindowsAndMessaging::{
+        EnumWindows, GetClassNameW, GetWindowLongPtrW, GetWindowThreadProcessId, IsWindowVisible,
+        GWL_EXSTYLE, WS_EX_DLGMODALFRAME,
+    };
+
+    struct Search {
+        pid: u32,
+        found: isize,
+    }
+    unsafe extern "system" fn visit(hwnd: HWND, data: LPARAM) -> BOOL {
+        // SAFETY: `data` is the live `Search` the call below passes.
+        let search = unsafe { &mut *(data.0 as *mut Search) };
+        let mut pid = 0u32;
+        // SAFETY: plain queries on a window the system enumerated.
+        unsafe { GetWindowThreadProcessId(hwnd, Some(&mut pid)) };
+        if pid != search.pid || !unsafe { IsWindowVisible(hwnd) }.as_bool() {
+            return BOOL(1);
+        }
+        let mut class = [0u16; 16];
+        let len = unsafe { GetClassNameW(hwnd, &mut class) }.max(0) as usize;
+        let expected: Vec<u16> = "NshWindow".encode_utf16().collect();
+        if len != expected.len() || class[..len] != expected[..] {
+            return BOOL(1);
+        }
+        let style = unsafe { GetWindowLongPtrW(hwnd, GWL_EXSTYLE) };
+        if (style & WS_EX_DLGMODALFRAME.0 as isize) != 0 {
+            return BOOL(1);
+        }
+        search.found = hwnd.0 as isize;
+        BOOL(0)
+    }
+
+    let mut search = Search {
+        pid: std::process::id(),
+        found: 0,
+    };
+    // SAFETY: `visit` runs only during the call while `search` is alive.
+    unsafe {
+        let _ = EnumWindows(Some(visit), LPARAM(&mut search as *mut Search as isize));
+    }
+    (search.found != 0).then_some(search.found)
+}
+
+// Removes the caption icon from the Settings window: the NSH runner's window
+// class carries the app icon, while the system Settings window shows none.
+#[cfg(windows)]
+pub fn hide_settings_caption_icon() -> bool {
+    use windows::Win32::Foundation::HWND;
+    use windows::Win32::UI::WindowsAndMessaging::{
+        GetWindowLongPtrW, SetClassLongPtrW, SetWindowLongPtrW, SetWindowPos, GCLP_HICON,
+        GCLP_HICONSM, GWL_EXSTYLE, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
+        SWP_NOZORDER, WS_EX_DLGMODALFRAME,
+    };
+    let Some(raw) = settings_window() else {
+        return false;
+    };
+    let hwnd = HWND(raw as *mut core::ffi::c_void);
+    // SAFETY: `hwnd` is a live window of this process; only its frame style
+    // and class icons change.
+    unsafe {
+        let style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+        let _ = SetWindowLongPtrW(hwnd, GWL_EXSTYLE, style | WS_EX_DLGMODALFRAME.0 as isize);
+        let _ = SetClassLongPtrW(hwnd, GCLP_HICON, 0);
+        let _ = SetClassLongPtrW(hwnd, GCLP_HICONSM, 0);
+        let _ = SetWindowPos(
+            hwnd,
+            None,
+            0,
+            0,
+            0,
+            0,
+            SWP_FRAMECHANGED | SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER,
+        );
+    }
+    true
+}
+
 // Rounds a borderless panel's corners; DWM leaves frameless windows square
 // unless non-client rendering is enabled and rounding is requested.
 #[cfg(windows)]

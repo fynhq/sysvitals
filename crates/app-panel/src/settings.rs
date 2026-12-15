@@ -562,5 +562,33 @@ fn open_settings_window(
         gen,
     });
     opened.focus();
+    #[cfg(windows)]
+    spawn_hide_caption_icon(opened.clone());
     Some(opened)
+}
+
+// The NSH runner window class carries the app's caption icon; drop it once
+// the native window exists, matching the system Settings title bar.
+#[cfg(windows)]
+fn spawn_hide_caption_icon(win: WindowRef) {
+    spawn(async move {
+        let deadline = Instant::now() + Duration::from_secs(4);
+        let mut removed = false;
+        while Instant::now() < deadline {
+            if win.state().is_some() {
+                removed = run_on_main_thread(platform::hide_settings_caption_icon)
+                    .await
+                    .unwrap_or(false);
+                if removed {
+                    break;
+                }
+            }
+            timer(Duration::from_millis(30)).await;
+        }
+        if removed {
+            log_event("INFO", "settings: caption icon removed");
+        } else {
+            log_event("WARN", "settings: caption icon not removed");
+        }
+    });
 }
