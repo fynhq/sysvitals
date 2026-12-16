@@ -283,6 +283,12 @@ impl Config {
         Ok((cfg, issues))
     }
 
+    pub fn first_run() -> Config {
+        let mut cfg = Config::default();
+        cfg.display.language = Language::from_system();
+        cfg
+    }
+
     pub fn load(path: &PathBuf) -> anyhow::Result<(Config, Vec<SanitizeIssue>)> {
         Self::load_with_source(path).map(|(config, issues, _)| (config, issues))
     }
@@ -296,9 +302,7 @@ impl Config {
                 Ok((config, issues, ConfigSource::File))
             }
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                let mut cfg = Config::default();
-                // First run: follow the system UI language, English fallback.
-                cfg.display.language = Language::from_system();
+                let mut cfg = Config::first_run();
                 let issues = cfg.sanitize();
                 Ok((cfg, issues, ConfigSource::Defaults))
             }
@@ -786,9 +790,7 @@ mod tests {
     fn load_missing_file_yields_defaults() {
         let path = temp_config_path("missing").with_file_name("no-such-file.toml");
         let (c, issues) = Config::load(&path).unwrap();
-        let mut expected = Config::default();
-        expected.display.language = Language::from_system();
-        assert_eq!(c, expected);
+        assert_eq!(c, Config::first_run());
         assert!(issues.is_empty());
     }
 

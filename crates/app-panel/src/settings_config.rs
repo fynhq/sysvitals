@@ -77,7 +77,7 @@ pub(crate) fn load_config_at(path: &Path) -> LoadedConfig {
                 ),
             );
             return LoadedConfig {
-                config: Config::default(),
+                config: Config::first_run(),
                 save_enabled: true,
                 notice: None,
             };
@@ -91,7 +91,7 @@ pub(crate) fn load_config_at(path: &Path) -> LoadedConfig {
                 &format!("settings: config read failed: {e}; using defaults and disabling saves"),
             );
             return LoadedConfig {
-                config: Config::default(),
+                config: Config::first_run(),
                 save_enabled: false,
                 notice: Some(ConfigLoadNotice::ReadFailed),
             };
@@ -132,6 +132,7 @@ fn reset_after_backup(path: &Path, reason: &str) -> LoadedConfig {
 #[cfg(test)]
 mod tests {
     use super::{backup_corrupt_config, load_config_at, ConfigLoadNotice};
+    use sysvitals_core::Config;
 
     fn temp_dir(tag: &str) -> std::path::PathBuf {
         let stamp = std::time::SystemTime::now()
@@ -179,9 +180,16 @@ mod tests {
     fn a_missing_config_keeps_saving_enabled_without_a_notice() {
         let dir = temp_dir("load-missing");
         std::fs::create_dir_all(&dir).expect("create the temp directory");
-        let loaded = load_config_at(&dir.join("config.toml"));
+        let path = dir.join("config.toml");
+        let loaded = load_config_at(&path);
         assert!(loaded.save_enabled);
         assert!(loaded.notice.is_none());
+        let (indicator_defaults, _) =
+            Config::load(&path).expect("the indicator loads first-run defaults");
+        assert_eq!(
+            loaded.config, indicator_defaults,
+            "Settings must start from the same first-run defaults as the indicator"
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 

@@ -69,7 +69,15 @@ impl Language {
         }
     }
 
-    pub(crate) fn from_system() -> Language {
+    pub fn code(self) -> &'static str {
+        Self::CODES[Self::ALL.iter().position(|item| *item == self).unwrap_or(0)]
+    }
+
+    pub fn from_code(code: &str) -> Option<Language> {
+        Self::ALL.iter().copied().find(|lang| lang.code() == code)
+    }
+
+    pub fn from_system() -> Language {
         sys_locale::get_locale()
             .map(|tag| Language::from_locale(&tag))
             .unwrap_or(Language::En)
@@ -208,5 +216,14 @@ mod tests {
             let value = toml::Value::try_from(lang).unwrap();
             assert_eq!(value.as_str(), Some(Language::CODES[index]));
         }
+    }
+
+    #[test]
+    fn language_codes_round_trip() {
+        for lang in Language::ALL {
+            assert_eq!(Language::from_code(lang.code()), Some(lang));
+        }
+        assert_eq!(Language::from_code("ar"), None);
+        assert_eq!(Language::from_code(""), None);
     }
 }
