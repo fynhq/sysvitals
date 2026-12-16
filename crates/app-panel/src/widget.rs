@@ -69,16 +69,10 @@ fn ring_style<E: Styled>(el: E, shown: Signal<bool>) -> E {
 
 pub(crate) fn card() -> View {
     if theme::IS_MACOS {
-        let glass = theme::glass_available();
         view()
             .w_full()
             .rounded(px(theme::CARD_RADIUS))
-            .bg(if glass {
-                theme::glass_card_bg()
-            } else {
-                theme::card_bg()
-            })
-            .when(glass, |card| card.glass_effect(GlassEffect::Regular))
+            .bg(theme::card_bg())
     } else {
         let mut card = view()
             .w_full()
@@ -164,19 +158,13 @@ pub(crate) fn card_group(rows: Vec<AnyElement>) -> AnyElement {
 
 pub(crate) fn segmented_track() -> View {
     if theme::IS_MACOS {
-        let glass = theme::glass_available();
         view()
             .flex_row()
             .items_center()
             .gap(px(2.0))
             .p(px(2.0))
             .rounded(px(CONTROL_RADIUS + 2.0))
-            .bg(if glass {
-                theme::glass_track_bg()
-            } else {
-                theme::segment_track()
-            })
-            .when(glass, |track| track.glass_effect(GlassEffect::Regular))
+            .bg(theme::segment_track())
     } else {
         view().flex_row().items_center().gap(px(4.0))
     }
@@ -423,6 +411,7 @@ where
     F: Fn() + 'static,
 {
     let mac = theme::IS_MACOS;
+    let glass = mac && theme::glass_available();
     let sel_bg = selected.clone();
     let sel_border = selected.clone();
     let sel_text = selected.clone();
@@ -430,7 +419,13 @@ where
         let sel = selected.clone();
         move || {
             if mac {
-                if sel() {
+                if glass {
+                    if sel() {
+                        theme::glass_selected_hover()
+                    } else {
+                        theme::glass_button_hover()
+                    }
+                } else if sel() {
                     theme::segment_selected()
                 } else {
                     theme::subtle_fill_secondary()
@@ -446,7 +441,11 @@ where
         let sel = selected.clone();
         move || {
             if mac {
-                AdaptiveColor::TRANSPARENT
+                if glass {
+                    theme::control_stroke_default()
+                } else {
+                    AdaptiveColor::TRANSPARENT
+                }
             } else if sel() {
                 theme::accent_hover()
             } else {
@@ -458,7 +457,13 @@ where
         let sel = selected.clone();
         move || {
             if mac {
-                if sel() {
+                if glass {
+                    if sel() {
+                        theme::glass_selected_active()
+                    } else {
+                        theme::glass_button_active()
+                    }
+                } else if sel() {
                     theme::segment_selected()
                 } else {
                     theme::subtle_fill_tertiary()
@@ -474,7 +479,11 @@ where
         let sel = selected.clone();
         move || {
             if mac {
-                AdaptiveColor::TRANSPARENT
+                if glass {
+                    theme::control_stroke_default()
+                } else {
+                    AdaptiveColor::TRANSPARENT
+                }
             } else if sel() {
                 theme::accent_pressed()
             } else {
@@ -501,7 +510,13 @@ where
                 .border_1()
                 .bg(move || {
                     if mac {
-                        if sel_bg() {
+                        if glass {
+                            if sel_bg() {
+                                theme::glass_selected_bg()
+                            } else {
+                                theme::glass_button_bg()
+                            }
+                        } else if sel_bg() {
                             theme::segment_selected()
                         } else {
                             AdaptiveColor::TRANSPARENT
@@ -514,7 +529,11 @@ where
                 })
                 .border_color(move || {
                     if mac {
-                        AdaptiveColor::TRANSPARENT
+                        if glass {
+                            theme::control_stroke_default()
+                        } else {
+                            AdaptiveColor::TRANSPARENT
+                        }
                     } else if sel_border() {
                         nsh_base::theme().primary
                     } else {
@@ -525,7 +544,10 @@ where
                 .duration(150.0)
                 .ease_out()
                 .hover(move |s| s.bg(hover_bg).border_color(hover_border))
-                .active(move |s| s.bg(active_bg).border_color(active_border)),
+                .active(move |s| s.bg(active_bg).border_color(active_border))
+                .when(glass, |v| {
+                    v.glass_effect(GlassEffect::Regular.interactive())
+                }),
         )
         .child(
             text(label)
@@ -684,6 +706,7 @@ where
     D: Fn() -> bool + Clone + 'static,
 {
     let mac = theme::IS_MACOS;
+    let glass = mac && theme::glass_available();
     let track_w = if mac { 38.0 } else { 40.0 };
     let track_h = if mac { 22.0 } else { 20.0 };
     let knob_rest = if mac { 18.0 } else { 12.0 };
@@ -842,7 +865,7 @@ where
         .h(px(track_h))
         .flex_row()
         .items_center()
-        .rounded_full()
+        .rounded(px(track_h / 2.0))
         .border_1()
         .bg(base_bg)
         .border_color(base_border)
@@ -851,6 +874,7 @@ where
         .ease_out()
         .hover(move |s| s.bg(hover_bg))
         .active(move |s| s.bg(active_bg))
+        .when(glass, |v| v.glass_effect(GlassEffect::Regular))
         .child(
             view()
                 .w(px(knob_rest))

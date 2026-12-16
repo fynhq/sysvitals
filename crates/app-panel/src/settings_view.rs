@@ -196,6 +196,7 @@ fn prefix_card(
     let blur_core = Rc::clone(core);
     let icon_size = if theme::IS_MACOS { 18.0 } else { 20.0 };
     let head_gap = if theme::IS_MACOS { 10.0 } else { 20.0 };
+    let field_glass = theme::IS_MACOS && theme::glass_available();
     row_frame()
         .flex_row()
         .items_center()
@@ -246,18 +247,33 @@ fn prefix_card(
                         .ps(px(10.0))
                         .pe(px(36.0))
                         .rounded(px(CONTROL_RADIUS))
-                        .bg(theme::control_fill_default())
+                        .bg(if field_glass {
+                            theme::glass_button_bg()
+                        } else {
+                            theme::control_fill_default()
+                        })
                         .border_1()
                         .border_color(theme::control_stroke_default())
                         .transition_colors()
                         .duration(150.0)
                         .ease_out()
-                        .hover(|s| s.bg(theme::control_fill_secondary()))
+                        .hover(move |s| {
+                            s.bg(if field_glass {
+                                theme::glass_button_hover()
+                            } else {
+                                theme::control_fill_secondary()
+                            })
+                        })
                         .inline_style(center_input_text())
                         .focus(move |s| {
-                            s.bg(theme::control_fill_input_active())
-                                .border_color(move || nsh_base::theme().primary)
-                        }),
+                            s.bg(if field_glass {
+                                theme::glass_button_hover()
+                            } else {
+                                theme::control_fill_input_active()
+                            })
+                            .border_color(move || nsh_base::theme().primary)
+                        })
+                        .when(field_glass, |v| v.glass_effect(GlassEffect::Regular)),
                 )
                 .child(
                     view()
@@ -666,6 +682,7 @@ pub(crate) fn settings_view(core: &Rc<Core>) -> impl IntoElement {
     let prefix_cards = card_group(prefix_rows);
 
     let version_label = format!("SysVitals {SV_BUILD_ID}");
+    let footer_glass = theme::IS_MACOS && theme::glass_available();
     let footer = view()
         .w_full()
         .pt(px(4.0))
@@ -686,11 +703,41 @@ pub(crate) fn settings_view(core: &Rc<Core>) -> impl IntoElement {
                         .items_center()
                         .justify_center()
                         .rounded(px(CONTROL_RADIUS))
+                        .border_1()
+                        .border_color(move || {
+                            if footer_glass {
+                                theme::control_stroke_default()
+                            } else {
+                                AdaptiveColor::TRANSPARENT
+                            }
+                        })
+                        .bg(move || {
+                            if footer_glass {
+                                theme::glass_button_bg()
+                            } else {
+                                AdaptiveColor::TRANSPARENT
+                            }
+                        })
                         .transition_colors()
                         .duration(150.0)
                         .ease_out()
-                        .hover(|s| s.bg(theme::subtle_fill_secondary()))
-                        .active(|s| s.bg(theme::subtle_fill_tertiary())),
+                        .hover(move |s| {
+                            s.bg(if footer_glass {
+                                theme::glass_button_hover()
+                            } else {
+                                theme::subtle_fill_secondary()
+                            })
+                        })
+                        .active(move |s| {
+                            s.bg(if footer_glass {
+                                theme::glass_button_active()
+                            } else {
+                                theme::subtle_fill_tertiary()
+                            })
+                        })
+                        .when(footer_glass, |v| {
+                            v.glass_effect(GlassEffect::Regular.interactive())
+                        }),
                 )
                 .child(
                     text(version_label)

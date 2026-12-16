@@ -275,14 +275,6 @@ pub fn subtle_fill_tertiary() -> AdaptiveColor {
     }
 }
 
-pub fn glass_card_bg() -> AdaptiveColor {
-    AdaptiveColor::new(hsla(0.0, 0.0, 1.0, 0.30), hsla(0.0, 0.0, 1.0, 0.06))
-}
-
-pub fn glass_track_bg() -> AdaptiveColor {
-    AdaptiveColor::new(hsla(0.0, 0.0, 1.0, 0.22), hsla(0.0, 0.0, 1.0, 0.05))
-}
-
 pub fn glass_button_bg() -> AdaptiveColor {
     AdaptiveColor::new(hsla(0.0, 0.0, 1.0, 0.35), hsla(0.0, 0.0, 1.0, 0.08))
 }
@@ -293,6 +285,18 @@ pub fn glass_button_hover() -> AdaptiveColor {
 
 pub fn glass_button_active() -> AdaptiveColor {
     AdaptiveColor::new(hsla(0.0, 0.0, 1.0, 0.25), hsla(0.0, 0.0, 1.0, 0.04))
+}
+
+pub fn glass_selected_bg() -> AdaptiveColor {
+    AdaptiveColor::new(hsla(0.0, 0.0, 1.0, 0.58), hsla(0.0, 0.0, 1.0, 0.20))
+}
+
+pub fn glass_selected_hover() -> AdaptiveColor {
+    AdaptiveColor::new(hsla(0.0, 0.0, 1.0, 0.70), hsla(0.0, 0.0, 1.0, 0.27))
+}
+
+pub fn glass_selected_active() -> AdaptiveColor {
+    AdaptiveColor::new(hsla(0.0, 0.0, 1.0, 0.46), hsla(0.0, 0.0, 1.0, 0.14))
 }
 
 pub fn segment_track() -> AdaptiveColor {
