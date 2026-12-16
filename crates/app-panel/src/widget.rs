@@ -87,14 +87,11 @@ pub(crate) fn card() -> View {
         if let Some(border) = theme::card_border() {
             card = card.border_1().border_color(border);
         }
-        card.hover(|s| {
-            s.bg(theme::control_fill_secondary())
-                .border_color(theme::control_stroke_secondary())
-        })
-        .active(|s| {
-            s.bg(theme::control_fill_tertiary())
-                .border_color(theme::control_stroke_default())
-        })
+        card.transition_colors()
+            .duration(150.0)
+            .ease_out()
+            .hover(|s| s.bg(theme::control_fill_secondary()))
+            .active(|s| s.bg(theme::control_fill_tertiary()))
     }
 }
 
@@ -507,6 +504,9 @@ where
                         theme::control_stroke_default()
                     }
                 })
+                .transition_colors()
+                .duration(150.0)
+                .ease_out()
                 .hover(move |s| s.bg(hover_bg).border_color(hover_border))
                 .active(move |s| s.bg(active_bg).border_color(active_border)),
         )
@@ -610,6 +610,9 @@ where
                         theme::control_stroke_default()
                     }
                 })
+                .transition_colors()
+                .duration(150.0)
+                .ease_out()
                 .hover(move |s| s.bg(hover_bg).border_color(hover_border))
                 .active(move |s| s.bg(active_bg).border_color(active_border)),
         )
@@ -690,7 +693,7 @@ where
                 if checked() {
                     theme::accent_disabled()
                 } else {
-                    AdaptiveColor::TRANSPARENT
+                    theme::control_fill_disabled()
                 }
             } else if checked() {
                 nsh_base::theme().primary
@@ -703,14 +706,8 @@ where
         let checked = checked.clone();
         let disabled = disabled.clone();
         move || {
-            if mac {
+            if mac || disabled() {
                 AdaptiveColor::TRANSPARENT
-            } else if disabled() {
-                if checked() {
-                    theme::accent_disabled()
-                } else {
-                    theme::control_stroke_strong_disabled()
-                }
             } else if checked() {
                 nsh_base::theme().primary
             } else {
@@ -738,7 +735,7 @@ where
                 if checked() {
                     theme::accent_disabled()
                 } else {
-                    AdaptiveColor::TRANSPARENT
+                    theme::control_fill_disabled()
                 }
             } else if checked() {
                 theme::accent_hover()
@@ -767,7 +764,7 @@ where
                 if checked() {
                     theme::accent_disabled()
                 } else {
-                    AdaptiveColor::TRANSPARENT
+                    theme::control_fill_disabled()
                 }
             } else if checked() {
                 theme::accent_pressed()
@@ -832,6 +829,9 @@ where
         .border_1()
         .bg(base_bg)
         .border_color(base_border)
+        .transition_colors()
+        .duration(150.0)
+        .ease_out()
         .hover(move |s| s.bg(hover_bg))
         .active(move |s| s.bg(active_bg))
         .child(
@@ -841,6 +841,9 @@ where
                 .rounded_full()
                 .flex_shrink_0()
                 .bg(thumb_bg)
+                .transition_colors()
+                .duration(150.0)
+                .ease_out()
                 .style_with(move |s| s.ml(base_ml()))
                 .group_hover(move |s| s.w(hover_size.clone()).h(hover_size).ml(hover_ml))
                 .group_active(move |s| s.w(active_size.clone()).h(px(knob_press_h)).ml(active_ml)),

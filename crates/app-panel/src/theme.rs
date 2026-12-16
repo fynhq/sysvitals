@@ -208,17 +208,6 @@ pub fn control_stroke_default() -> AdaptiveColor {
     }
 }
 
-pub fn control_stroke_secondary() -> AdaptiveColor {
-    if IS_MACOS {
-        AdaptiveColor::new(hsla(0.0, 0.0, 0.0, 0.22), hsla(0.0, 0.0, 1.0, 0.26))
-    } else {
-        AdaptiveColor::new(
-            hsla(0.0, 0.0, 0.0, 41.0 / 255.0),
-            hsla(0.0, 0.0, 1.0, 24.0 / 255.0),
-        )
-    }
-}
-
 pub fn control_stroke_strong() -> AdaptiveColor {
     if IS_MACOS {
         AdaptiveColor::new(hsla(0.0, 0.0, 0.0, 0.35), hsla(0.0, 0.0, 1.0, 0.45))
@@ -226,17 +215,6 @@ pub fn control_stroke_strong() -> AdaptiveColor {
         AdaptiveColor::new(
             hsla(0.0, 0.0, 0.0, 114.0 / 255.0),
             hsla(0.0, 0.0, 1.0, 139.0 / 255.0),
-        )
-    }
-}
-
-pub fn control_stroke_strong_disabled() -> AdaptiveColor {
-    if IS_MACOS {
-        AdaptiveColor::new(hsla(0.0, 0.0, 0.0, 0.15), hsla(0.0, 0.0, 1.0, 0.18))
-    } else {
-        AdaptiveColor::new(
-            hsla(0.0, 0.0, 0.0, 55.0 / 255.0),
-            hsla(0.0, 0.0, 1.0, 40.0 / 255.0),
         )
     }
 }

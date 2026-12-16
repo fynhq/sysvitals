@@ -89,6 +89,9 @@ fn select_trigger(label: impl IntoReactive<SharedString>) -> impl IntoElement {
                 })
                 .border_1()
                 .border_color(theme::control_stroke_default())
+                .transition_colors()
+                .duration(150.0)
+                .ease_out()
                 .hover(move |s| {
                     s.bg(if glass {
                         theme::glass_button_hover()
@@ -241,6 +244,9 @@ fn prefix_card(
                         .bg(theme::control_fill_default())
                         .border_1()
                         .border_color(theme::control_stroke_default())
+                        .transition_colors()
+                        .duration(150.0)
+                        .ease_out()
                         .hover(|s| s.bg(theme::control_fill_secondary()))
                         .inline_style(center_input_text())
                         .focus(move |s| {
@@ -675,6 +681,9 @@ pub(crate) fn settings_view(core: &Rc<Core>) -> impl IntoElement {
                         .items_center()
                         .justify_center()
                         .rounded(px(CONTROL_RADIUS))
+                        .transition_colors()
+                        .duration(150.0)
+                        .ease_out()
                         .hover(|s| s.bg(theme::subtle_fill_secondary()))
                         .active(|s| s.bg(theme::subtle_fill_tertiary())),
                 )
@@ -711,6 +720,8 @@ pub(crate) fn settings_view(core: &Rc<Core>) -> impl IntoElement {
             prefix_cards,
         ))
         .child(footer);
+    let enter = motion().entering(MotionPreset::FadeInUp);
+    let body = body.bind_motion(&enter);
 
     view()
         .size_full()
