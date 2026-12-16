@@ -9,17 +9,13 @@ use nsh_core::prelude::*;
 use sysvitals_core::backdrop::Material;
 use sysvitals_support::log_event;
 
-// theme.json carries the default Windows accent per theme section
-// (SystemAccentColorDark1 in light, Light2 in dark); apply_tokens swaps
-// those and the on-accent foreground.
 const THEME_JSON: &str = include_str!("../theme.json");
 const LIGHT_ACCENT_DEFAULT: &str = "#005a9e";
 const DARK_ACCENT_DEFAULT: &str = "#4cc2ff";
 #[cfg(windows)]
 const WINDOWS_ACCENT_KEY: &str = "Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Accent";
 
-// Compile-time platform switch so both style branches are type-checked on
-// every host.
+// Compile-time platform switch so both style branches type-check on every host.
 pub const IS_MACOS: bool = cfg!(target_os = "macos");
 
 #[cfg(windows)]
@@ -32,7 +28,6 @@ pub const CARD_RADIUS: f32 = 4.0;
 #[cfg(not(windows))]
 pub const CARD_RADIUS: f32 = 10.0;
 
-// WinUI 3 metrics on Windows; macOS HIG (13/11 pt, 28 pt controls, 40 pt rows).
 pub const BODY_SIZE: f32 = if IS_MACOS { 13.0 } else { 14.0 };
 pub const CAPTION_SIZE: f32 = if IS_MACOS { 11.0 } else { 12.0 };
 pub const CONTROL_HEIGHT: f32 = if IS_MACOS { 28.0 } else { 32.0 };
@@ -45,7 +40,6 @@ pub const ROW_GAP: f32 = if IS_MACOS { 12.0 } else { 16.0 };
 pub const PAGE_PADDING: f32 = if IS_MACOS { 20.0 } else { 16.0 };
 pub const SECTION_GAP: f32 = if IS_MACOS { 12.0 } else { 16.0 };
 
-// Whether NSH can draw a system backdrop behind the panel windows.
 pub fn material_available() -> bool {
     static AVAILABLE: OnceLock<bool> = OnceLock::new();
     *AVAILABLE.get_or_init(detect_material)
@@ -57,7 +51,6 @@ fn detect_material() -> bool {
         sysvitals_support::hkcu_dword(sysvitals_support::PERSONALIZE_KEY, "EnableTransparency")
             .map(|v| v != 0)
             .unwrap_or(true);
-    // NSH draws the system backdrop only on Windows 11 22H2 (build 22621) and later.
     sysvitals_core::backdrop::choose_windows_material(
         sysvitals_support::os_build_number(),
         transparency,
@@ -74,7 +67,6 @@ fn detect_material() -> bool {
     false
 }
 
-// Whether AppKit has NSGlassEffectView (Liquid Glass, macOS 26 and later).
 pub fn glass_available() -> bool {
     static GLASS: OnceLock<bool> = OnceLock::new();
     *GLASS.get_or_init(detect_glass)
@@ -90,7 +82,6 @@ fn detect_glass() -> bool {
     false
 }
 
-// CardBackgroundFillColorDefault (#B3FFFFFF / #0DFFFFFF); macOS keeps the frosted 82%/10% white.
 pub fn card_bg() -> AdaptiveColor {
     #[cfg(target_os = "macos")]
     {
@@ -105,7 +96,6 @@ pub fn card_bg() -> AdaptiveColor {
     }
 }
 
-// CardStrokeColorDefault (#0F000000 / #19000000).
 pub fn card_border() -> Option<AdaptiveColor> {
     #[cfg(target_os = "macos")]
     {
@@ -120,7 +110,6 @@ pub fn card_border() -> Option<AdaptiveColor> {
     }
 }
 
-// TextFillColorSecondary / Tertiary / Disabled.
 pub fn text_secondary() -> AdaptiveColor {
     if IS_MACOS {
         AdaptiveColor::new(hsla(0.0, 0.0, 0.0, 0.50), hsla(0.0, 0.0, 1.0, 0.55))
@@ -154,7 +143,6 @@ pub fn text_disabled() -> AdaptiveColor {
     }
 }
 
-// ControlFillColorDefault / Secondary / Tertiary / Disabled / InputActive.
 pub fn control_fill_default() -> AdaptiveColor {
     if IS_MACOS {
         AdaptiveColor::new(hsla(0.0, 0.0, 1.0, 0.86), hsla(0.0, 0.0, 1.0, 0.10))
@@ -210,7 +198,6 @@ pub fn control_fill_input_active() -> AdaptiveColor {
     }
 }
 
-// ControlStrokeColorDefault / Secondary and ControlStrongStrokeColorDefault / Disabled.
 pub fn control_stroke_default() -> AdaptiveColor {
     if IS_MACOS {
         AdaptiveColor::new(hsla(0.0, 0.0, 0.0, 0.14), hsla(0.0, 0.0, 1.0, 0.18))
@@ -255,7 +242,6 @@ pub fn control_stroke_strong_disabled() -> AdaptiveColor {
     }
 }
 
-// ControlAltFillColorSecondary / Tertiary / Quarternary (ToggleSwitch off track).
 pub fn control_alt_fill_secondary() -> AdaptiveColor {
     if IS_MACOS {
         AdaptiveColor::new(hsla(0.0, 0.0, 0.0, 0.10), hsla(0.0, 0.0, 1.0, 0.16))
@@ -289,7 +275,6 @@ pub fn control_alt_fill_quarternary() -> AdaptiveColor {
     }
 }
 
-// SubtleFillColorSecondary / Tertiary (hover and press of subtle surfaces).
 pub fn subtle_fill_secondary() -> AdaptiveColor {
     if IS_MACOS {
         AdaptiveColor::new(hsla(0.0, 0.0, 0.0, 0.06), hsla(0.0, 0.0, 1.0, 0.08))
@@ -312,8 +297,6 @@ pub fn subtle_fill_tertiary() -> AdaptiveColor {
     }
 }
 
-// Translucent washes over Liquid Glass (macOS 26+), so text keeps contrast
-// while the glass shows through.
 pub fn glass_card_bg() -> AdaptiveColor {
     AdaptiveColor::new(hsla(0.0, 0.0, 1.0, 0.30), hsla(0.0, 0.0, 1.0, 0.06))
 }
@@ -334,7 +317,6 @@ pub fn glass_button_active() -> AdaptiveColor {
     AdaptiveColor::new(hsla(0.0, 0.0, 1.0, 0.25), hsla(0.0, 0.0, 1.0, 0.04))
 }
 
-// macOS segmented control: gray track and raised selected segment.
 pub fn segment_track() -> AdaptiveColor {
     if IS_MACOS {
         AdaptiveColor::new(hsla(0.0, 0.0, 0.0, 0.06), hsla(0.0, 0.0, 1.0, 0.08))
@@ -351,7 +333,6 @@ pub fn segment_selected() -> AdaptiveColor {
     }
 }
 
-// macOS disabled off-track; Windows leaves the disabled off track transparent.
 pub fn switch_off_track_disabled() -> AdaptiveColor {
     if IS_MACOS {
         AdaptiveColor::new(hsla(0.0, 0.0, 0.0, 0.05), hsla(0.0, 0.0, 1.0, 0.08))
@@ -360,12 +341,10 @@ pub fn switch_off_track_disabled() -> AdaptiveColor {
     }
 }
 
-// FocusStrokeColorOuter.
 pub fn focus_outer() -> AdaptiveColor {
     AdaptiveColor::new(hsla(0.0, 0.0, 0.0, 228.0 / 255.0), hsla(0.0, 0.0, 1.0, 1.0))
 }
 
-// SystemFillColorSuccess / macOS systemGreen.
 pub fn success_color() -> AdaptiveColor {
     if IS_MACOS {
         AdaptiveColor::new(
@@ -380,7 +359,6 @@ pub fn success_color() -> AdaptiveColor {
     }
 }
 
-// SystemFillColorCritical (the `destructive` token) and its background.
 pub fn critical_color() -> AdaptiveColor {
     nsh_base::theme().destructive
 }
@@ -399,7 +377,6 @@ pub fn critical_bg() -> AdaptiveColor {
     }
 }
 
-// AccentFillColorSecondary / Tertiary / Disabled.
 pub fn accent_hover() -> AdaptiveColor {
     nsh_base::theme().primary.opacity(0.9)
 }
@@ -415,12 +392,10 @@ pub fn accent_disabled() -> AdaptiveColor {
     )
 }
 
-// TextOnAccentFillColorDisabled.
 pub fn accent_foreground_disabled() -> AdaptiveColor {
     AdaptiveColor::new(hsla(0.0, 0.0, 1.0, 1.0), hsla(0.0, 0.0, 1.0, 135.0 / 255.0))
 }
 
-// DividerStrokeColorDefault (#0F000000 / #15FFFFFF).
 pub fn divider_color() -> AdaptiveColor {
     #[cfg(windows)]
     {
@@ -435,7 +410,6 @@ pub fn divider_color() -> AdaptiveColor {
     }
 }
 
-// CPU usage curve (blue, 210 deg), darker in light mode for contrast.
 pub fn cpu_color() -> Hsla {
     if dark() {
         hsla(210.0 / 360.0, 0.8, 0.55, 1.0)
@@ -444,7 +418,6 @@ pub fn cpu_color() -> Hsla {
     }
 }
 
-// Memory usage curve (green, 150 deg).
 pub fn mem_color() -> Hsla {
     if dark() {
         hsla(150.0 / 360.0, 0.7, 0.45, 1.0)
@@ -453,8 +426,6 @@ pub fn mem_color() -> Hsla {
     }
 }
 
-// Per-theme accent fills and on-accent text: WinUI's SystemAccentColorDark1
-// (light) / Light2 (dark) with TextOnAccentFillColorPrimary.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub struct AccentPalette {
     light: u32,
@@ -467,7 +438,6 @@ fn hex(color: u32) -> String {
     format!("#{:06x}", color & 0x00ff_ffff)
 }
 
-// WCAG relative-luminance contrast choice for the fallback accent path.
 fn contrast_on(color: u32) -> u32 {
     let channel = |shift: u32| -> f32 {
         let c = ((color >> shift) & 0xff) as f32 / 255.0;
@@ -485,8 +455,7 @@ fn contrast_on(color: u32) -> u32 {
     }
 }
 
-// AccentPalette entries are 4 bytes (B, G, R, 0): Light3, Light2, Light1,
-// Base, Dark1, Dark2, Dark3, complement.
+// AccentPalette: 8 RGBX entries (Light3, Light2, Light1, Base, Dark1, Dark2, Dark3, complement).
 #[cfg_attr(not(windows), allow(dead_code))]
 fn parse_accent_palette(bytes: &[u8]) -> Option<(u32, u32)> {
     if bytes.len() < 32 {
@@ -494,7 +463,7 @@ fn parse_accent_palette(bytes: &[u8]) -> Option<(u32, u32)> {
     }
     let entry = |index: usize| -> u32 {
         let offset = index * 4;
-        (bytes[offset + 2] as u32) << 16 | (bytes[offset + 1] as u32) << 8 | bytes[offset] as u32
+        (bytes[offset] as u32) << 16 | (bytes[offset + 1] as u32) << 8 | bytes[offset + 2] as u32
     };
     Some((entry(4), entry(1)))
 }
@@ -546,7 +515,6 @@ fn read_accent_palette() -> Option<(u32, u32)> {
     parse_accent_palette(&data)
 }
 
-// The system accent color as `0xRRGGBB`, when the platform exposes one.
 #[cfg(windows)]
 pub fn system_accent_hex() -> Option<u32> {
     if let Some(abgr) = sysvitals_support::hkcu_dword(WINDOWS_ACCENT_KEY, "AccentColorMenu") {
@@ -580,7 +548,6 @@ pub fn system_accent_hex() -> Option<u32> {
     None
 }
 
-// Reads the accent color where the platform expects UI calls on the main thread.
 pub async fn accent_on_main() -> Option<u32> {
     #[cfg(target_os = "macos")]
     {
@@ -633,7 +600,6 @@ fn theme_json(palette: &AccentPalette) -> String {
             &format!("\"primary-foreground\": \"{}\"", hex(palette.on_dark)),
         );
     if IS_MACOS {
-        // macOS semantic colors: labelColor 85%, window background, systemRed.
         light = light
             .replace("\"background\": \"#f3f3f3\"", "\"background\": \"#ececec\"")
             .replace(
@@ -696,12 +662,9 @@ fn theme_json(palette: &AccentPalette) -> String {
     }
 }
 
-// Windows draws Latin text in Segoe UI Variable (the WinUI system family)
-// with YaHei UI for CJK.
 #[cfg(windows)]
 const WINDOWS_FONT_STACK: &str = "Segoe UI Variable, Segoe UI, Microsoft YaHei UI, sans-serif";
 
-// The CSS family list panel text renders with, for measuring labels the same way.
 pub(crate) fn font_family_css() -> &'static str {
     #[cfg(windows)]
     {
@@ -713,8 +676,6 @@ pub(crate) fn font_family_css() -> &'static str {
     }
 }
 
-// Windows 11 overlay scrollbars: a thin thumb that widens while hovered.
-// macOS keeps the platform overlay scrollbar so the system preference applies.
 pub fn install_scrollbar_theme() {
     if !cfg!(windows) {
         return;
@@ -741,8 +702,6 @@ pub fn install_scrollbar_theme() {
     set_scrollbar_theme(Some(theme));
 }
 
-// Applies the app theme tokens with the system accent palette in place of
-// the theme's default accent colors.
 pub fn apply_tokens(palette: &AccentPalette) {
     let json = theme_json(palette);
     match nsh_base::tokens_of(Some(&json)) {
@@ -759,8 +718,6 @@ pub fn apply_tokens(palette: &AccentPalette) {
     }
 }
 
-// Applies the tokens once at startup and re-applies them when the system
-// accent color changes (appearance changes are handled by adaptive colors).
 pub fn start_accent_watch() {
     spawn(async move {
         let mut current = current_palette().await;
@@ -782,13 +739,13 @@ mod tests {
     use super::{contrast_on, parse_accent_palette};
 
     #[test]
-    fn accent_palette_entries_are_bgr_quadruples() {
+    fn accent_palette_entries_are_rgb_quadruples() {
         let bytes: [u8; 32] = [
             0xb3, 0xdc, 0xff, 0x00, 0x80, 0xc5, 0xff, 0x00, 0x59, 0xb4, 0xff, 0x00, 0x29, 0x82,
             0xcc, 0x00, 0x00, 0x54, 0x99, 0x00, 0x00, 0x3f, 0x73, 0x00, 0x00, 0x2a, 0x4d, 0x00,
             0x88, 0x17, 0x98, 0x00,
         ];
-        assert_eq!(parse_accent_palette(&bytes), Some((0x995400, 0xffc580)));
+        assert_eq!(parse_accent_palette(&bytes), Some((0x005499, 0x80c5ff)));
         assert_eq!(parse_accent_palette(&bytes[..31]), None);
     }
 
