@@ -1,4 +1,4 @@
-//! Windows taskbar overlay: topmost layered windows per taskbar; Win11 XAML tray content sits above embedded GDI children.
+//! Windows taskbar overlay: one non-topmost layered window per taskbar, kept directly above its taskbar.
 
 #![cfg_attr(all(windows, not(test)), windows_subsystem = "windows")]
 

@@ -3,6 +3,7 @@
 mod chart;
 mod history;
 mod history_view;
+mod host;
 mod icons;
 mod placement;
 mod platform;

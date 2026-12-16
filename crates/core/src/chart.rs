@@ -147,7 +147,7 @@ pub fn data_runs(points: &[ChartPoint]) -> Vec<std::ops::Range<usize>> {
     runs
 }
 
-// Animate only a live refresh with an unchanged start, a non-shrinking line, and a visible value change.
+// The curve starts at the first real bucket instead of padding leading empty slots.
 pub fn trim_leading_gap(query: &mut VisibleQuery, buckets: &[Bucket]) {
     if let Some(first) = buckets.first() {
         query.from = query.from.max(first.ts);

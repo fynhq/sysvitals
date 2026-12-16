@@ -359,7 +359,7 @@ pub(crate) unsafe fn taskbar_windows() -> Vec<HWND> {
     out
 }
 
-// Skip topmost re-assertion while the context menu is tracked; lifting the overlay would cover the menu.
+// Skip z-order repair while the context menu is tracked; moving the overlay would cover the menu.
 pub(crate) static MENU_TRACKING: AtomicBool = AtomicBool::new(false);
 pub(crate) static OVERLAY_CREATE_FAIL_LOGGED: AtomicBool = AtomicBool::new(false);
 

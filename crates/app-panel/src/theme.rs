@@ -5,8 +5,6 @@ use std::time::Duration;
 
 use nsh_base::{set_scrollbar_theme, ScrollbarLook, ScrollbarMode, ScrollbarTheme};
 use nsh_core::prelude::*;
-#[cfg(any(windows, target_os = "macos"))]
-use sysvitals_core::backdrop::Material;
 use sysvitals_support::log_event;
 
 const THEME_JSON: &str = include_str!("../theme.json");
@@ -51,15 +49,12 @@ fn detect_material() -> bool {
         sysvitals_support::hkcu_dword(sysvitals_support::PERSONALIZE_KEY, "EnableTransparency")
             .map(|v| v != 0)
             .unwrap_or(true);
-    sysvitals_core::backdrop::choose_windows_material(
-        sysvitals_support::os_build_number(),
-        transparency,
-    ) == Material::Mica
+    sysvitals_core::backdrop::mica_available(sysvitals_support::os_build_number(), transparency)
 }
 
 #[cfg(target_os = "macos")]
 fn detect_material() -> bool {
-    sysvitals_core::backdrop::choose_macos_material(true) != Material::Opaque
+    true
 }
 
 #[cfg(not(any(windows, target_os = "macos")))]
@@ -80,6 +75,10 @@ fn detect_glass() -> bool {
 #[cfg(not(target_os = "macos"))]
 fn detect_glass() -> bool {
     false
+}
+
+pub fn fg() -> AdaptiveColor {
+    nsh_base::theme().foreground
 }
 
 pub fn card_bg() -> AdaptiveColor {
@@ -719,6 +718,10 @@ pub fn apply_tokens(palette: &AccentPalette) {
 }
 
 pub fn start_accent_watch() {
+    static STARTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    if STARTED.swap(true, std::sync::atomic::Ordering::Relaxed) {
+        return;
+    }
     spawn(async move {
         let mut current = current_palette().await;
         apply_tokens(&current);
@@ -762,6 +765,33 @@ mod tests {
         assert!(json.contains("\"primary\": \"#abcdef\""));
         assert!(!json.contains(super::LIGHT_ACCENT_DEFAULT));
         assert!(!json.contains(super::DARK_ACCENT_DEFAULT));
+    }
+
+    #[test]
+    fn macos_theme_overrides_match_theme_json() {
+        for needle in [
+            "\"background\": \"#f3f3f3\"",
+            "\"foreground\": \"rgba(0, 0, 0, 0.894)\"",
+            "\"card-foreground\": \"rgba(0, 0, 0, 0.894)\"",
+            "\"popover\": \"#f9f9f9\"",
+            "\"popover-foreground\": \"rgba(0, 0, 0, 0.894)\"",
+            "\"accent-foreground\": \"rgba(0, 0, 0, 0.894)\"",
+            "\"accent\": \"rgba(0, 0, 0, 0.035)\"",
+            "\"destructive\": \"#c42b1c\"",
+            "\"background\": \"#202020\"",
+            "\"foreground\": \"#ffffff\"",
+            "\"card-foreground\": \"#ffffff\"",
+            "\"popover\": \"#2c2c2c\"",
+            "\"popover-foreground\": \"#ffffff\"",
+            "\"accent-foreground\": \"#ffffff\"",
+            "\"accent\": \"rgba(255, 255, 255, 0.059)\"",
+            "\"destructive\": \"#ff99a4\"",
+        ] {
+            assert!(
+                super::THEME_JSON.contains(needle),
+                "theme.json no longer contains the macOS override source {needle}"
+            );
+        }
     }
 
     #[test]

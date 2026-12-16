@@ -4,11 +4,10 @@
 use std::cell::Cell;
 use std::cell::RefCell;
 use std::rc::Rc;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use nsh_core::desktop::{
-    Backdrop, DisplayId, QuitMode, WindowAttributes, WindowCloseCause, WindowKind, WindowPosition,
+    Backdrop, QuitMode, WindowAttributes, WindowCloseCause, WindowKind, WindowPosition,
 };
 use nsh_core::element::desktop::{
     displays, on_app_quit, open_window, quit, set_quit_mode, window, OpenChange, WindowRef,
@@ -21,12 +20,13 @@ use sysvitals_core::Config;
 #[cfg(windows)]
 use sysvitals_support::parent_pid_arg;
 use sysvitals_support::{
-    acquire_instance_lock, anchor_arg, install_panic_hook, log_event, log_sanitize_issues,
-    prewarm_arg, ready_file_arg, resolve_panel_target, take_panel_request, unix_ms, InstanceLock,
-    PanelTarget, PANEL_HISTORY, PANEL_REQUEST_MAX_AGE_MS, PANEL_REQUEST_POLL_MS,
+    anchor_arg, install_panic_hook, log_event, log_sanitize_issues, prewarm_arg, ready_file_arg,
+    resolve_panel_target, take_panel_request, unix_ms, PanelTarget, PANEL_HISTORY,
+    PANEL_REQUEST_MAX_AGE_MS, PANEL_REQUEST_POLL_MS,
 };
 
 use crate::history_view::history_view;
+use crate::host::{self, next_gen, PanelSlot};
 use crate::placement::{self, Placement};
 use crate::platform;
 use crate::theme;
@@ -36,22 +36,9 @@ const INSTANCE_LOCK_NAME: &str = "Local\\SysVitalsHistory_SingleInstance";
 #[cfg(not(windows))]
 const INSTANCE_LOCK_NAME: &str = "history.lock";
 
-static NEXT_GEN: AtomicU64 = AtomicU64::new(1);
-
-fn next_gen() -> u64 {
-    NEXT_GEN.fetch_add(1, Ordering::Relaxed)
-}
-
-#[derive(Clone)]
-struct HistorySlot {
-    r: WindowRef,
-    display: Option<DisplayId>,
-    gen: u64,
-}
-
 struct Host {
     lang: Signal<Language>,
-    slot: Rc<RefCell<Option<HistorySlot>>>,
+    slot: Rc<RefCell<Option<PanelSlot>>>,
     ready_file: Option<std::path::PathBuf>,
     resident: bool,
 }
@@ -79,24 +66,9 @@ fn load_lang_for_open() -> Language {
 pub(crate) fn start() {
     install_panic_hook();
     crate::mark_started();
-    let _instance = match acquire_instance_lock(INSTANCE_LOCK_NAME) {
-        InstanceLock::Acquired(guard) => Some(Box::leak(Box::new(guard))),
-        InstanceLock::Busy => {
-            log_event(
-                "WARN",
-                "history: another history host is already running; exiting",
-            );
-            quit();
-            return;
-        }
-        InstanceLock::Unavailable(error) => {
-            log_event(
-                "WARN",
-                &format!("history: instance guard unavailable: {error}; continuing"),
-            );
-            None
-        }
-    };
+    if !host::hold_instance(INSTANCE_LOCK_NAME, "history") {
+        return;
+    }
     platform::set_per_monitor_dpi_aware();
     platform::watch_parent("history");
 
@@ -197,15 +169,6 @@ pub(crate) fn start() {
         }
         async {}
     });
-}
-
-fn write_ready_marker(path: Option<&std::path::Path>) {
-    let Some(path) = path else {
-        return;
-    };
-    if let Err(e) = std::fs::write(path, std::process::id().to_string()) {
-        log_event("WARN", &format!("history: ready marker write failed: {e}"));
-    }
 }
 
 fn start_request_loop(host: Rc<Host>) {
@@ -359,12 +322,12 @@ fn open_history_window(
             request_started.elapsed().as_millis()
         ),
     );
-    *host.slot.borrow_mut() = Some(HistorySlot {
+    *host.slot.borrow_mut() = Some(PanelSlot {
         r: opened.clone(),
         display: placement.display,
         gen,
     });
-    write_ready_marker(host.ready_file.as_deref());
+    host::write_ready_marker(host.ready_file.as_deref(), "history");
     #[cfg(windows)]
     spawn_history_activation(opened.clone());
     #[cfg(not(windows))]

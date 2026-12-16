@@ -2,7 +2,6 @@
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use nsh_core::desktop::{
@@ -18,12 +17,12 @@ use sysvitals_core::config::{ALLOWED_INTERVAL_MS, ALLOWED_LEFT_MARGIN_PX, MAX_PR
 use sysvitals_core::i18n::t;
 use sysvitals_core::{Anchor, Config, Language, Theme};
 use sysvitals_support::{
-    acquire_instance_lock, anchor_arg, install_panic_hook, log_event, log_sanitize_issues,
-    parent_pid_arg, ready_file_arg, resolve_panel_target, take_panel_request, InstanceLock,
-    PanelAction, PanelTarget, PANEL_REQUEST_MAX_AGE_MS, PANEL_REQUEST_POLL_MS, PANEL_SETTINGS,
-    SV_BUILD_ID,
+    anchor_arg, install_panic_hook, log_event, log_sanitize_issues, parent_pid_arg, ready_file_arg,
+    resolve_panel_target, take_panel_request, PanelAction, PanelTarget, PANEL_REQUEST_MAX_AGE_MS,
+    PANEL_REQUEST_POLL_MS, PANEL_SETTINGS, SV_BUILD_ID,
 };
 
+use crate::host::{self, next_gen, PanelSlot};
 use crate::placement::{self, Placement};
 use crate::platform;
 use crate::settings_config::{load_config_with_backup, ConfigLoadNotice, LoadedConfig};
@@ -33,12 +32,6 @@ use crate::theme;
 const INSTANCE_LOCK_NAME: &str = "Local\\SysVitalsSettings_SingleInstance";
 #[cfg(not(windows))]
 const INSTANCE_LOCK_NAME: &str = "settings.lock";
-
-static NEXT_GEN: AtomicU64 = AtomicU64::new(1);
-
-pub(crate) fn next_gen() -> u64 {
-    NEXT_GEN.fetch_add(1, Ordering::Relaxed)
-}
 
 // Owned by the app root so form state survives window replacement.
 #[derive(Clone, Copy)]
@@ -255,46 +248,12 @@ impl Core {
     }
 }
 
-#[derive(Clone)]
-struct SettingsWindow {
-    r: WindowRef,
-    display: Option<nsh_core::desktop::DisplayId>,
-    gen: u64,
-}
-
-fn write_ready_marker(path: Option<&std::path::Path>) {
-    let Some(path) = path else {
-        return;
-    };
-    if let Err(error) = std::fs::write(path, std::process::id().to_string()) {
-        log_event(
-            "WARN",
-            &format!("settings: ready marker write failed: {error}"),
-        );
-    }
-}
-
 pub(crate) fn start() {
     install_panic_hook();
     let started = Instant::now();
-    let _instance = match acquire_instance_lock(INSTANCE_LOCK_NAME) {
-        InstanceLock::Acquired(guard) => Some(Box::leak(Box::new(guard))),
-        InstanceLock::Busy => {
-            log_event(
-                "WARN",
-                "settings: another settings host is already running; exiting",
-            );
-            quit();
-            return;
-        }
-        InstanceLock::Unavailable(error) => {
-            log_event(
-                "WARN",
-                &format!("settings: instance guard unavailable: {error}; continuing"),
-            );
-            None
-        }
-    };
+    if !host::hold_instance(INSTANCE_LOCK_NAME, "settings") {
+        return;
+    }
     log_event(
         "INFO",
         &format!(
@@ -325,7 +284,7 @@ pub(crate) fn start() {
 
     let loaded = load_config_with_backup();
     let core = Rc::new(Core::new(loaded));
-    let slot: Rc<RefCell<Option<SettingsWindow>>> = Rc::new(RefCell::new(None));
+    let slot: Rc<RefCell<Option<PanelSlot>>> = Rc::new(RefCell::new(None));
     let ready_file = ready_file_arg();
     let anchor = anchor_arg();
     let displays = displays();
@@ -363,7 +322,7 @@ pub(crate) fn start() {
             quit();
             return;
         }
-        write_ready_marker(ready_open.as_deref());
+        host::write_ready_marker(ready_open.as_deref(), "settings");
         log_event(
             "INFO",
             &format!(
@@ -402,7 +361,7 @@ pub(crate) fn start() {
     start_request_loop(Rc::clone(&core), Rc::clone(&slot));
 }
 
-fn start_request_loop(core: Rc<Core>, slot: Rc<RefCell<Option<SettingsWindow>>>) {
+fn start_request_loop(core: Rc<Core>, slot: Rc<RefCell<Option<PanelSlot>>>) {
     set_interval(Duration::from_millis(PANEL_REQUEST_POLL_MS), move || {
         let request = match take_panel_request(PANEL_SETTINGS) {
             Ok(Some(request)) => request,
@@ -478,7 +437,7 @@ fn start_request_loop(core: Rc<Core>, slot: Rc<RefCell<Option<SettingsWindow>>>)
 
 fn open_settings_window(
     core: &Rc<Core>,
-    slot: &Rc<RefCell<Option<SettingsWindow>>>,
+    slot: &Rc<RefCell<Option<PanelSlot>>>,
     placement: Placement,
     gen: u64,
     request_started: Instant,
@@ -497,7 +456,6 @@ fn open_settings_window(
     let form_title = core.form;
     let core_close = Rc::clone(core);
     let slot_close = Rc::clone(slot);
-    let core_open = Rc::clone(core);
     let slot_open = Rc::clone(slot);
     let core_content = Rc::clone(core);
 
@@ -521,7 +479,6 @@ fn open_settings_window(
                     "INFO",
                     &format!("settings: window closed ({:?})", change.reason),
                 );
-                let _ = &core_open;
                 let mut guard = slot_open.borrow_mut();
                 if guard.as_ref().is_some_and(|w| w.gen == gen) {
                     *guard = None;
@@ -546,7 +503,7 @@ fn open_settings_window(
             focus_core.save();
         }
     });
-    *slot.borrow_mut() = Some(SettingsWindow {
+    *slot.borrow_mut() = Some(PanelSlot {
         r: opened.clone(),
         display: placement.display,
         gen,
