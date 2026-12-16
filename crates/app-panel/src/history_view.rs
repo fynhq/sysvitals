@@ -4,8 +4,8 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use nsh_base::button;
 use nsh_base::plot::{grid, line, plot, plot_axis, AxisPlacement, TickFormat};
+use nsh_base::{button, tooltip};
 use nsh_core::element::{RowAccessor, Rows};
 use nsh_core::prelude::*;
 use nsh_core::GlassEffect;
@@ -130,6 +130,24 @@ impl HistoryInner {
             && !self.error.get()
             && self.loaded_query.borrow().is_some()
             && !self.buckets.borrow().is_empty()
+    }
+
+    fn copy_hint_key(&self) -> &'static str {
+        if self.copied.get() {
+            "chart.copied"
+        } else if self.copy_failed.get() {
+            "chart.copy_failed"
+        } else if !self.copy_available() {
+            if self.loading.get() {
+                "chart.loading"
+            } else if self.error.get() {
+                "chart.error"
+            } else {
+                "chart.no_data"
+            }
+        } else {
+            "chart.copy_csv"
+        }
     }
 
     fn load_data(self: &Rc<Self>) {
@@ -265,6 +283,14 @@ impl HistoryInner {
 
 fn fg() -> AdaptiveColor {
     nsh_base::theme().foreground
+}
+
+fn tooltip_card_class() -> &'static str {
+    if theme::IS_MACOS {
+        "rounded-[6px] border border-border bg-popover px-2 py-1 shadow-lg"
+    } else {
+        "rounded-[4px] border border-border bg-popover px-2 py-1 shadow-lg"
+    }
 }
 
 fn dim() -> AdaptiveColor {
@@ -736,9 +762,9 @@ pub(crate) fn history_view(lang: Signal<Language>) -> impl IntoElement {
 
     let copy_inner = Rc::clone(&inner);
     let tip_inner = Rc::clone(&inner);
+    let hint_inner = Rc::clone(&inner);
     let disabled_inner = Rc::clone(&inner);
     let icon_inner = Rc::clone(&inner);
-    let text_inner = Rc::clone(&inner);
     let glass = theme::glass_available();
     let copy_button = FocusRing::new()
         .apply_button(
@@ -753,35 +779,26 @@ pub(crate) fn history_view(lang: Signal<Language>) -> impl IntoElement {
                 })
                 .accessibility_label(move || {
                     let _ = tip_inner.rev.get();
-                    let lang = tip_inner.lang.get();
-                    let copied = tip_inner.copied.get();
-                    let failed = tip_inner.copy_failed.get();
-                    let tip_key = if copied {
-                        "chart.copied"
-                    } else if failed {
-                        "chart.copy_failed"
-                    } else if !tip_inner.copy_available() {
-                        if tip_inner.loading.get() {
-                            "chart.loading"
-                        } else if tip_inner.error.get() {
-                            "chart.error"
-                        } else {
-                            "chart.no_data"
-                        }
-                    } else {
-                        "chart.copy_csv"
-                    };
-                    SharedString::from(t(lang, tip_key))
+                    SharedString::from(t(tip_inner.lang.get(), tip_inner.copy_hint_key()))
                 })
+                .tooltip(
+                    tooltip().app_class(tooltip_card_class()).child(
+                        text(move || {
+                            let _ = hint_inner.rev.get();
+                            SharedString::from(t(hint_inner.lang.get(), hint_inner.copy_hint_key()))
+                        })
+                        .text_size(px(theme::CAPTION_SIZE))
+                        .text_color(move || nsh_base::theme().popover_foreground),
+                    ),
+                )
                 .on_press(move || {
                     copy_inner.copy_csv();
                 })
                 .h(px(theme::CONTROL_HEIGHT))
-                .px(px(12.0))
+                .w(px(theme::CONTROL_HEIGHT))
                 .flex_row()
                 .items_center()
                 .justify_center()
-                .gap(px(8.0))
                 .rounded(px(CONTROL_RADIUS))
                 .bg(if glass {
                     theme::glass_button_bg()
@@ -828,22 +845,6 @@ pub(crate) fn history_view(lang: Signal<Language>) -> impl IntoElement {
                         .text_color(theme::text_disabled())
                         .into_element()
                 }
-            }
-        }))
-        .child(dynamic({
-            move || -> AnyElement {
-                let _ = text_inner.rev.get();
-                let available = text_inner.copy_available();
-                text(t(lang_sig.get(), "chart.copy_csv").to_string())
-                    .text_size(px(theme::BODY_SIZE))
-                    .text_color(move || {
-                        if available {
-                            fg()
-                        } else {
-                            theme::text_disabled()
-                        }
-                    })
-                    .into_element()
             }
         }));
 
