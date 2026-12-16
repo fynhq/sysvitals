@@ -4,7 +4,7 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use nsh_base::plot::{grid, line, plot, plot_axis, AxisPlacement, TickFormat};
+use nsh_base::plot::{grid, line, plot, plot_axis, AxisPlacement, TickFormat, TooltipPlacement};
 use nsh_base::{button, tooltip};
 use nsh_core::element::{RowAccessor, Rows};
 use nsh_core::prelude::*;
@@ -446,6 +446,36 @@ fn history_body(inner: Rc<HistoryInner>, hover: Signal<Option<u32>>) -> AnyEleme
         let labels = inner.axis_labels();
         let (x_ticks, x_texts) = chart_ticks(&labels, max_index);
         let x_texts_fmt = Rc::clone(&x_texts);
+        let hover_pts = Rc::new(pts.clone());
+        let hover_tooltip = view().app_class(tooltip_card_class()).child(
+            text(move || {
+                let lang = lang_sig.get();
+                hover
+                    .get()
+                    .and_then(|idx| hover_pts.get(idx as usize).cloned())
+                    .map(|p| {
+                        let cpu = if p.has_data {
+                            format!("{:.1}%", p.cpu)
+                        } else {
+                            "--".to_string()
+                        };
+                        let mem = if p.has_data {
+                            format!("{:.1}%", p.mem)
+                        } else {
+                            "--".to_string()
+                        };
+                        format!(
+                            "{}  {} {cpu}  {} {mem}",
+                            format_ts_full(p.ts),
+                            t(lang, "chart.cpu"),
+                            t(lang, "chart.mem")
+                        )
+                    })
+                    .unwrap_or_default()
+            })
+            .text_size(px(theme::CAPTION_SIZE))
+            .text_color(move || nsh_base::theme().popover_foreground),
+        );
 
         let mut plot_el = plot()
             .data(all_rows)
@@ -465,6 +495,9 @@ fn history_body(inner: Rc<HistoryInner>, hover: Signal<Option<u32>>) -> AnyEleme
                 text: Some(SharedString::from(chart_description.clone())),
             }))
             .on_hover_change(move |index: &Option<u32>| hover.set(*index))
+            .tooltip_placement(TooltipPlacement::Pointer)
+            .tooltip_offset(px(12.0))
+            .tooltip_content(hover_tooltip)
             .cross_line_class("w-px h-full bg-border")
             .text_size(px(12.0))
             .text_color(dim)
@@ -539,46 +572,6 @@ fn history_body(inner: Rc<HistoryInner>, hover: Signal<Option<u32>>) -> AnyEleme
         }
         chart_area = chart_area.child(plot_el);
     }
-
-    let hover_pts = Rc::new(pts);
-    let hover_strip = view()
-        .h(px(18.0))
-        .w_full()
-        .flex_row()
-        .items_center()
-        .justify_center()
-        .child(dynamic({
-            let hover_pts = Rc::clone(&hover_pts);
-            move || -> AnyElement {
-                let lang = lang_sig.get();
-                let text_value = hover
-                    .get()
-                    .and_then(|idx| hover_pts.get(idx as usize).cloned())
-                    .map(|p| {
-                        let cpu = if p.has_data {
-                            format!("{:.1}%", p.cpu)
-                        } else {
-                            "--".to_string()
-                        };
-                        let mem = if p.has_data {
-                            format!("{:.1}%", p.mem)
-                        } else {
-                            "--".to_string()
-                        };
-                        format!(
-                            "{}  {} {cpu}  {} {mem}",
-                            format_ts_full(p.ts),
-                            t(lang, "chart.cpu"),
-                            t(lang, "chart.mem")
-                        )
-                    })
-                    .unwrap_or_default();
-                text(text_value)
-                    .text_size(px(theme::CAPTION_SIZE))
-                    .text_color(dim)
-                    .into_element()
-            }
-        }));
 
     let status: Option<(String, Option<String>, bool)> = if loading {
         Some((t(lang, "chart.loading").to_string(), None, false))
@@ -656,7 +649,6 @@ fn history_body(inner: Rc<HistoryInner>, hover: Signal<Option<u32>>) -> AnyEleme
         .flex_col()
         .gap(px(4.0))
         .child(legend)
-        .child(hover_strip)
         .child(chart_area)
         .into_element()
 }
