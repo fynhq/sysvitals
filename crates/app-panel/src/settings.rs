@@ -5,7 +5,8 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use nsh_core::desktop::{
-    Backdrop, CloseReason, QuitMode, WindowAttributes, WindowKind, WindowPosition,
+    Backdrop, CloseReason, QuitMode, TitleBarOptions, TitleBarStyle, WindowAttributes, WindowKind,
+    WindowPosition,
 };
 use nsh_core::element::desktop::{
     displays, on_app_quit, open_window, quit, set_quit_mode, window, OpenChange, WindowRef,
@@ -452,7 +453,17 @@ fn open_settings_window(
     attrs.resizable = Some(false);
     attrs.maximizable = Some(false);
     // Keep the content width floor even on platforms whose frame still allows a resize.
-    attrs.min_size = Some(Some(size(px(440.0), px(420.0))));
+    attrs.min_size = Some(Some(size(
+        px(placement::SETTINGS_MIN_WIDTH),
+        px(placement::SETTINGS_MIN_HEIGHT),
+    )));
+    if theme::IS_MACOS {
+        // A hidden title bar gives the window a full-size content view, so the
+        // window backdrop fills the title bar area instead of leaving a clear strip.
+        let mut bar = TitleBarOptions::default();
+        bar.style = TitleBarStyle::Hidden;
+        attrs.title_bar = Some(bar);
+    }
     // Intercept close to save pending prefix edits; Escape never closes Settings.
     attrs.close_on_press = Some(false);
     attrs.close_on_escape = Some(false);

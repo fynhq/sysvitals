@@ -45,9 +45,12 @@ pub(crate) fn display_for_anchor<'a>(
         .or_else(|| displays.first())
 }
 
+pub(crate) const SETTINGS_WIDTH: f32 = if crate::theme::IS_MACOS { 400.0 } else { 440.0 };
+pub(crate) const SETTINGS_HEIGHT: f32 = if crate::theme::IS_MACOS { 680.0 } else { 760.0 };
+pub(crate) const SETTINGS_MIN_WIDTH: f32 = SETTINGS_WIDTH;
+pub(crate) const SETTINGS_MIN_HEIGHT: f32 = 420.0;
+
 pub(crate) fn settings_placement(anchor: Option<&AnchorRect>, displays: &[Display]) -> Placement {
-    const SETTINGS_WIDTH: f32 = 440.0;
-    const SETTINGS_HEIGHT: f32 = 760.0;
     let display = display_for_anchor(anchor, displays);
     let Some(display) = display else {
         return Placement {
@@ -147,9 +150,9 @@ mod tests {
     fn the_settings_window_is_centred_inside_a_short_work_area() {
         let displays = [display(0.0, 0.0, 1280.0, 640.0)];
         let placement = settings_placement(None, &displays);
-        assert_eq!(placement.width, 440.0);
-        assert_eq!(placement.height, 568.0);
-        assert_eq!(placement.origin.x.0, 420.0);
+        assert_eq!(placement.width, SETTINGS_WIDTH);
+        assert_eq!(placement.height, SETTINGS_HEIGHT.min(568.0));
+        assert_eq!(placement.origin.x.0, (1280.0 - SETTINGS_WIDTH) / 2.0);
         assert_eq!(placement.origin.y.0, 16.0);
     }
 

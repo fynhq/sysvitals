@@ -2,7 +2,7 @@
 
 use std::rc::Rc;
 
-use nsh_base::{button, input, select, SelectEntry, SelectItem, SelectValue};
+use nsh_base::{button, input, select, title_bar, SelectEntry, SelectItem, SelectValue};
 use nsh_core::prelude::*;
 use nsh_core::GlassEffect;
 #[cfg(windows)]
@@ -728,18 +728,36 @@ pub(crate) fn settings_view(core: &Rc<Core>) -> impl IntoElement {
     let enter = motion().entering(MotionPreset::FadeInUp);
     let body = body.bind_motion(&enter);
 
-    view()
+    let title_bar_row = title_bar().h(px(32.0)).relative().child(
+        view()
+            .absolute()
+            .inset_0()
+            .items_center()
+            .justify_center()
+            .pointer_events(PointerEvents::None)
+            .child(
+                text(move || t(form.lang.get(), "settings.title").to_string())
+                    .text_size(px(theme::BODY_SIZE))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(fg),
+            ),
+    );
+
+    let mut root = view()
         .size_full()
         .flex_col()
         .direction(move || layout_direction(form.lang.get()))
-        .bg(root_bg)
-        .child(
-            view()
-                .w_full()
-                .flex_shrink_0()
-                .px(px(theme::PAGE_PADDING))
-                .pt(px(theme::PAGE_PADDING))
-                .child(banner),
-        )
-        .child(scroll().flex_1().w_full().child(body))
+        .bg(root_bg);
+    if theme::IS_MACOS {
+        root = root.child(title_bar_row);
+    }
+    root.child(
+        view()
+            .w_full()
+            .flex_shrink_0()
+            .px(px(theme::PAGE_PADDING))
+            .pt(px(theme::PAGE_PADDING))
+            .child(banner),
+    )
+    .child(scroll().flex_1().w_full().child(body))
 }
