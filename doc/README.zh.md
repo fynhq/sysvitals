@@ -8,7 +8,7 @@ SysVitals 是常驻 Windows 任务栏 / macOS 菜单栏的轻量 CPU、内存、
 
 状态栏由轻量原生代码绘制，后台常驻约 10 MB（Windows 11，默认设置的 release 构建）。支持 Windows 10 2004+ / 11（x64 / arm64）与 macOS 14+（Apple Silicon / Intel）。
 
-[English](../README.md) | 中文 | [Русский](README.ru.md) | [Español](README.es.md) | [日本語](README.ja.md) | [한국어](README.ko.md) | [Français](README.fr.md) | [Português](README.pt.md) | [Deutsch](README.de.md)
+[English](../README.md) | 中文 | [Русский](README.ru.md) | [Español](README.es.md) | [日本語](README.ja.md) | [한국어](README.ko.md) | [Français](README.fr.md) | [Português](README.pt.md) | [Deutsch](README.de.md) | [العربية](README.ar.md)
 
 ## 安装
 

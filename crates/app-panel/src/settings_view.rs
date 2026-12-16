@@ -20,8 +20,8 @@ use crate::widget::disabled_card;
 #[cfg(not(target_os = "macos"))]
 use crate::widget::icon_choice;
 use crate::widget::{
-    card_group, center_input_text, choice, row_frame, segmented_track, setting_card, toggle_card,
-    toggle_card_hint, FocusRing,
+    card_group, center_input_text, choice, end_offset, layout_direction, row_frame,
+    segmented_track, setting_card, toggle_card, toggle_card_hint, FocusRing,
 };
 
 const REPO_URL: &str = env!("CARGO_PKG_REPOSITORY");
@@ -136,11 +136,15 @@ fn select_item_class() -> &'static str {
     }
 }
 
-fn render_select_item(entry: &SelectEntry) -> impl IntoElement {
-    text(entry.title.clone())
-        .w_full()
-        .text_size(px(theme::BODY_SIZE))
-        .text_color(move || nsh_base::theme().popover_foreground)
+fn select_item_renderer(lang: Signal<Language>) -> impl Fn(&SelectEntry) -> AnyElement + 'static {
+    move |entry: &SelectEntry| {
+        text(entry.title.clone())
+            .w_full()
+            .direction(move || layout_direction(lang.get()))
+            .text_size(px(theme::BODY_SIZE))
+            .text_color(move || nsh_base::theme().popover_foreground)
+            .into_element()
+    }
 }
 
 fn error_banner(title: String, hint: String) -> impl IntoElement {
@@ -239,8 +243,8 @@ fn prefix_card(
                         .text_color(fg)
                         .w_full()
                         .h_full()
-                        .pl(px(10.0))
-                        .pr(px(36.0))
+                        .ps(px(10.0))
+                        .pe(px(36.0))
                         .rounded(px(CONTROL_RADIUS))
                         .bg(theme::control_fill_default())
                         .border_1()
@@ -259,8 +263,8 @@ fn prefix_card(
                     view()
                         .absolute()
                         .top(px(0.0))
-                        .right(px(10.0))
                         .bottom(px(0.0))
+                        .inline_style(end_offset(10.0))
                         .flex_row()
                         .items_center()
                         .pointer_events(PointerEvents::None)
@@ -348,7 +352,7 @@ pub(crate) fn settings_view(core: &Rc<Core>) -> impl IntoElement {
         .accessibility_label(move || SharedString::from(t(form.lang.get(), "settings.language")))
         .popup_class(select_popup_class())
         .item_class(select_item_class())
-        .render_item(render_select_item)
+        .render_item(select_item_renderer(form.lang))
         .trigger(select_trigger(move || form.lang.get().label().to_string()));
 
     let mut interval_row = segmented_track().flex_wrap();
@@ -536,7 +540,7 @@ pub(crate) fn settings_view(core: &Rc<Core>) -> impl IntoElement {
                         })
                         .popup_class(select_popup_class())
                         .item_class(select_item_class())
-                        .render_item(render_select_item)
+                        .render_item(select_item_renderer(form.lang))
                         .trigger(select_trigger(move || {
                             t(
                                 form.lang.get(),
@@ -605,7 +609,7 @@ pub(crate) fn settings_view(core: &Rc<Core>) -> impl IntoElement {
                     })
                     .popup_class(select_popup_class())
                     .item_class(select_item_class())
-                    .render_item(render_select_item)
+                    .render_item(select_item_renderer(form.lang))
                     .trigger(select_trigger(move || {
                         let index = form.margin_idx.get();
                         let value = ALLOWED_LEFT_MARGIN_PX
@@ -727,6 +731,7 @@ pub(crate) fn settings_view(core: &Rc<Core>) -> impl IntoElement {
     view()
         .size_full()
         .flex_col()
+        .direction(move || layout_direction(form.lang.get()))
         .bg(root_bg)
         .child(
             view()

@@ -8,7 +8,7 @@ SysVitals est un moniteur léger CPU / mémoire / réseau pour la barre des tâc
 
 La barre d'état est écrite en code natif léger et reste compacte : environ 10 Mo sous Windows 11, en version release avec les réglages par défaut. Elle fonctionne sous Windows 10 2004+ / 11 (x64, arm64) et macOS 14+ (Apple Silicon, Intel).
 
-[English](../README.md) | [中文](README.zh.md) | [Русский](README.ru.md) | [Español](README.es.md) | [日本語](README.ja.md) | [한국어](README.ko.md) | Français | [Português](README.pt.md) | [Deutsch](README.de.md)
+[English](../README.md) | [中文](README.zh.md) | [Русский](README.ru.md) | [Español](README.es.md) | [日本語](README.ja.md) | [한국어](README.ko.md) | Français | [Português](README.pt.md) | [Deutsch](README.de.md) | [العربية](README.ar.md)
 
 ## Installation
 

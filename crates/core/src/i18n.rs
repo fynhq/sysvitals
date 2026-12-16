@@ -18,10 +18,11 @@ pub enum Language {
     Fr,
     Pt,
     De,
+    Ar,
 }
 
 impl Language {
-    pub const ALL: [Language; 9] = [
+    pub const ALL: [Language; 10] = [
         Language::En,
         Language::Zh,
         Language::Ru,
@@ -31,10 +32,16 @@ impl Language {
         Language::Fr,
         Language::Pt,
         Language::De,
+        Language::Ar,
     ];
 
     // Config values; must match the serde lowercase names and en.conf order.
-    pub(crate) const CODES: [&str; 9] = ["en", "zh", "ru", "es", "ja", "ko", "fr", "pt", "de"];
+    pub(crate) const CODES: [&str; 10] =
+        ["en", "zh", "ru", "es", "ja", "ko", "fr", "pt", "de", "ar"];
+
+    pub fn is_rtl(self) -> bool {
+        matches!(self, Language::Ar)
+    }
 
     pub fn label(self) -> &'static str {
         match self {
@@ -47,6 +54,7 @@ impl Language {
             Language::Fr => "Français",
             Language::Pt => "Português",
             Language::De => "Deutsch",
+            Language::Ar => "العربية",
         }
     }
 
@@ -65,6 +73,7 @@ impl Language {
             "fr" => Language::Fr,
             "pt" => Language::Pt,
             "de" => Language::De,
+            "ar" => Language::Ar,
             _ => Language::En,
         }
     }
@@ -93,6 +102,7 @@ impl Language {
         static FR: OnceLock<HashMap<&'static str, &'static str>> = OnceLock::new();
         static PT: OnceLock<HashMap<&'static str, &'static str>> = OnceLock::new();
         static DE: OnceLock<HashMap<&'static str, &'static str>> = OnceLock::new();
+        static AR: OnceLock<HashMap<&'static str, &'static str>> = OnceLock::new();
         match self {
             Language::En => EN.get_or_init(|| parse(include_str!("../locales/en.conf"))),
             Language::Zh => ZH.get_or_init(|| parse(include_str!("../locales/zh.conf"))),
@@ -103,6 +113,7 @@ impl Language {
             Language::Fr => FR.get_or_init(|| parse(include_str!("../locales/fr.conf"))),
             Language::Pt => PT.get_or_init(|| parse(include_str!("../locales/pt.conf"))),
             Language::De => DE.get_or_init(|| parse(include_str!("../locales/de.conf"))),
+            Language::Ar => AR.get_or_init(|| parse(include_str!("../locales/ar.conf"))),
         }
     }
 }
@@ -186,6 +197,13 @@ mod tests {
     }
 
     #[test]
+    fn arabic_is_the_only_rtl_language() {
+        for lang in Language::ALL {
+            assert_eq!(lang.is_rtl(), lang == Language::Ar, "{}", lang.label());
+        }
+    }
+
+    #[test]
     fn every_key_resolves_in_every_locale() {
         for lang in Language::ALL {
             for (key, value) in entries(EN) {
@@ -212,11 +230,8 @@ mod tests {
         assert_eq!(Language::from_locale("pt-BR"), Language::Pt);
         assert_eq!(Language::from_locale("de-DE"), Language::De);
         assert_eq!(Language::from_locale("DE"), Language::De);
-        assert_eq!(
-            Language::from_locale("ar-EG"),
-            Language::En,
-            "Arabic UI is deferred; English is the fallback"
-        );
+        assert_eq!(Language::from_locale("ar-EG"), Language::Ar);
+        assert_eq!(Language::from_locale("ar"), Language::Ar);
         assert_eq!(Language::from_locale(""), Language::En);
         assert_eq!(Language::from_locale("C.UTF-8"), Language::En);
     }
@@ -235,7 +250,8 @@ mod tests {
         for lang in Language::ALL {
             assert_eq!(Language::from_code(lang.code()), Some(lang));
         }
-        assert_eq!(Language::from_code("ar"), None);
+        assert_eq!(Language::from_code("ar"), Some(Language::Ar));
+        assert_eq!(Language::from_code("it"), None);
         assert_eq!(Language::from_code(""), None);
     }
 }

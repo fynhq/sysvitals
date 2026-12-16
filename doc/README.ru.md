@@ -8,7 +8,7 @@ SysVitals — лёгкий монитор ЦП / памяти / сети для 
 
 Индикатор написан на компактном нативном коде и почти не занимает ресурсов — около 10 МБ в Windows 11 (release-сборка с настройками по умолчанию). Работает в Windows 10 2004+ / 11 (x64, arm64) и macOS 14+ (Apple Silicon, Intel).
 
-[English](../README.md) | [中文](README.zh.md) | Русский | [Español](README.es.md) | [日本語](README.ja.md) | [한국어](README.ko.md) | [Français](README.fr.md) | [Português](README.pt.md) | [Deutsch](README.de.md)
+[English](../README.md) | [中文](README.zh.md) | Русский | [Español](README.es.md) | [日本語](README.ja.md) | [한국어](README.ko.md) | [Français](README.fr.md) | [Português](README.pt.md) | [Deutsch](README.de.md) | [العربية](README.ar.md)
 
 ## Установка
 

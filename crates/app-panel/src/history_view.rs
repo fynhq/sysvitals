@@ -23,7 +23,7 @@ use crate::chart::{
 };
 use crate::icons;
 use crate::theme::{self, fg, text_secondary as dim, text_tertiary as faint, CONTROL_RADIUS};
-use crate::widget::{choice, divider, segmented_track, FocusRing};
+use crate::widget::{choice, divider, layout_direction, segmented_track, FocusRing};
 
 fn open_store_for_read(path: &std::path::Path) -> Result<Store, String> {
     let has_db = path
@@ -861,6 +861,7 @@ pub(crate) fn history_view(lang: Signal<Language>) -> impl IntoElement {
     view()
         .size_full()
         .flex_col()
+        .direction(move || layout_direction(lang_sig.get()))
         .p(px(16.0))
         .gap(px(8.0))
         .bg(move || {

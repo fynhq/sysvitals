@@ -14,8 +14,9 @@ const KO: &str = include_str!("../locales/ko.conf");
 const FR: &str = include_str!("../locales/fr.conf");
 const PT: &str = include_str!("../locales/pt.conf");
 const DE: &str = include_str!("../locales/de.conf");
+const AR: &str = include_str!("../locales/ar.conf");
 
-const LOCALES: [(&str, &str); 9] = [
+const LOCALES: [(&str, &str); 10] = [
     ("en.conf", EN),
     ("zh.conf", ZH),
     ("ru.conf", RU),
@@ -25,6 +26,7 @@ const LOCALES: [(&str, &str); 9] = [
     ("fr.conf", FR),
     ("pt.conf", PT),
     ("de.conf", DE),
+    ("ar.conf", AR),
 ];
 
 const NON_I18N_LITERALS: &[&str] = &["settings.lock"];

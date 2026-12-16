@@ -88,6 +88,7 @@ BASE_TREE_ALLOW: dict[str, set[str]] = {
     "doc/README.fr.md": {"cjk"},
     "doc/README.pt.md": {"cjk"},
     "doc/README.de.md": {"cjk"},
+    "doc/README.ar.md": {"cjk"},
     "THIRD_PARTY_NOTICES.md": {"email", "private-doc"},
     "Cargo.lock": {"env-narration"},
     "crates/core/src/i18n.rs": {"cjk"},

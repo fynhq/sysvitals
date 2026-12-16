@@ -5,6 +5,8 @@ use nsh_core::prelude::*;
 use nsh_core::Checked;
 use nsh_core::GlassEffect;
 
+use sysvitals_core::Language;
+
 use crate::theme::{self, CONTROL_RADIUS};
 
 // Lights on keyboard focus arrival only; NSH's focus-visible also lights on any key typed while pointer-focused.
@@ -100,6 +102,21 @@ pub(crate) fn center_input_text() -> nsh_core::element::Style {
         nsh_core::StyleKey::TextAlignVertical,
         nsh_core::PropertyValue::AlignVertical(Some(percentage(0.5))),
     )
+}
+
+pub(crate) fn end_offset(points: f32) -> nsh_core::element::Style {
+    nsh_core::element::Style::default().with(
+        nsh_core::StyleKey::End,
+        nsh_core::PropertyValue::Lpa(Length::from(px(points)).into()),
+    )
+}
+
+pub(crate) fn layout_direction(lang: Language) -> LayoutDirection {
+    if lang.is_rtl() {
+        LayoutDirection::Rtl
+    } else {
+        LayoutDirection::Ltr
+    }
 }
 
 pub(crate) fn divider() -> View {
