@@ -74,7 +74,7 @@ fn select_trigger(label: impl IntoReactive<SharedString>) -> impl IntoElement {
     FocusRing::new()
         .apply(
             view()
-                .w(px(160.0))
+                .w(px(theme::CONTROL_WIDTH))
                 .h(px(theme::CONTROL_HEIGHT))
                 .px(px(12.0))
                 .flex_row()
@@ -130,14 +130,15 @@ fn select_popup_class() -> &'static str {
 
 fn select_item_class() -> &'static str {
     if theme::IS_MACOS {
-        "flex items-center h-[26px] px-[10px] rounded-[5px] focus:bg-accent"
+        "flex items-center min-h-[26px] px-[10px] py-1 rounded-[5px] focus:bg-accent"
     } else {
-        "flex items-center h-[32px] px-3 rounded-[4px] focus:bg-accent"
+        "flex items-center min-h-[32px] px-3 py-1.5 rounded-[4px] focus:bg-accent"
     }
 }
 
 fn render_select_item(entry: &SelectEntry) -> impl IntoElement {
     text(entry.title.clone())
+        .w_full()
         .text_size(px(theme::BODY_SIZE))
         .text_color(move || nsh_base::theme().popover_foreground)
 }
@@ -217,7 +218,7 @@ fn prefix_card(
         .child(
             view()
                 .relative()
-                .w(px(180.0))
+                .w(px(theme::CONTROL_WIDTH))
                 .h(px(theme::CONTROL_HEIGHT))
                 .child(
                     input()

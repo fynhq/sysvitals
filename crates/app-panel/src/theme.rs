@@ -29,6 +29,7 @@ pub const CARD_RADIUS: f32 = 10.0;
 pub const BODY_SIZE: f32 = if IS_MACOS { 13.0 } else { 14.0 };
 pub const CAPTION_SIZE: f32 = if IS_MACOS { 11.0 } else { 12.0 };
 pub const CONTROL_HEIGHT: f32 = if IS_MACOS { 28.0 } else { 32.0 };
+pub const CONTROL_WIDTH: f32 = 160.0;
 pub const CARD_MIN_HEIGHT: f32 = 68.0;
 pub const CARD_PADDING: f32 = 16.0;
 pub const ROW_MIN_HEIGHT: f32 = if IS_MACOS { 40.0 } else { 68.0 };
