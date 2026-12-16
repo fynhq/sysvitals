@@ -46,8 +46,8 @@ pub(crate) fn display_for_anchor<'a>(
 }
 
 pub(crate) fn settings_placement(anchor: Option<&AnchorRect>, displays: &[Display]) -> Placement {
-    const SETTINGS_WIDTH: f32 = 760.0;
-    const SETTINGS_HEIGHT: f32 = 440.0;
+    const SETTINGS_WIDTH: f32 = 440.0;
+    const SETTINGS_HEIGHT: f32 = 760.0;
     let display = display_for_anchor(anchor, displays);
     let Some(display) = display else {
         return Placement {
@@ -147,10 +147,10 @@ mod tests {
     fn the_settings_window_is_centred_inside_a_short_work_area() {
         let displays = [display(0.0, 0.0, 1280.0, 640.0)];
         let placement = settings_placement(None, &displays);
-        assert_eq!(placement.width, 760.0);
-        assert_eq!(placement.height, 440.0);
-        assert_eq!(placement.origin.x.0, 260.0);
-        assert_eq!(placement.origin.y.0, 80.0);
+        assert_eq!(placement.width, 440.0);
+        assert_eq!(placement.height, 568.0);
+        assert_eq!(placement.origin.x.0, 420.0);
+        assert_eq!(placement.origin.y.0, 16.0);
     }
 
     #[test]
