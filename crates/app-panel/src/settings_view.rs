@@ -185,6 +185,7 @@ fn prefix_card(
     let count_field = field;
     let change_core = Rc::clone(core);
     let submit_core = Rc::clone(core);
+    let blur_core = Rc::clone(core);
     let icon_size = if theme::IS_MACOS { 18.0 } else { 20.0 };
     let head_gap = if theme::IS_MACOS { 10.0 } else { 20.0 };
     row_frame()
@@ -205,14 +206,57 @@ fn prefix_card(
                         .text_color(fg),
                 )
                 .child(
+                    text(move || t(form.lang.get(), label_key).to_string())
+                        .text_size(px(theme::BODY_SIZE))
+                        .text_color(fg),
+                ),
+        )
+        .child(
+            view()
+                .relative()
+                .w(px(180.0))
+                .h(px(theme::CONTROL_HEIGHT))
+                .child(
+                    input()
+                        .value(move || field.get())
+                        .on_change(move |value: &str| {
+                            field.set(value.to_owned());
+                            change_core.schedule_save();
+                        })
+                        .on_submit(move |_: &str| {
+                            submit_core.commit_prefix(field);
+                        })
+                        .on_blur(move || {
+                            blur_core.commit_prefix(field);
+                        })
+                        .placeholder(placeholder)
+                        .placeholder_color(move || color(faint()))
+                        .text_size(px(theme::BODY_SIZE))
+                        .text_color(fg)
+                        .w_full()
+                        .h_full()
+                        .pl(px(10.0))
+                        .pr(px(36.0))
+                        .rounded(px(CONTROL_RADIUS))
+                        .bg(theme::control_fill_default())
+                        .border_1()
+                        .border_color(theme::control_stroke_default())
+                        .hover(|s| s.bg(theme::control_fill_secondary()))
+                        .inline_style(center_input_text())
+                        .focus(move |s| {
+                            s.bg(theme::control_fill_input_active())
+                                .border_color(move || nsh_base::theme().primary)
+                        }),
+                )
+                .child(
                     view()
-                        .flex_col()
-                        .gap(px(2.0))
-                        .child(
-                            text(move || t(form.lang.get(), label_key).to_string())
-                                .text_size(px(theme::BODY_SIZE))
-                                .text_color(fg),
-                        )
+                        .absolute()
+                        .top(px(0.0))
+                        .right(px(10.0))
+                        .bottom(px(0.0))
+                        .flex_row()
+                        .items_center()
+                        .pointer_events(PointerEvents::None)
                         .child(
                             text(move || {
                                 format!("{}/{MAX_PREFIX_CHARS}", count_field.get().chars().count())
@@ -222,39 +266,11 @@ fn prefix_card(
                                 if count_field.get().chars().count() > MAX_PREFIX_CHARS {
                                     theme::critical_color()
                                 } else {
-                                    dim()
+                                    faint()
                                 }
                             }),
                         ),
                 ),
-        )
-        .child(
-            input()
-                .value(move || field.get())
-                .on_change(move |value: &str| {
-                    field.set(value.to_owned());
-                    change_core.schedule_save();
-                })
-                .on_submit(move |_: &str| {
-                    submit_core.commit_prefix(field);
-                })
-                .placeholder(placeholder)
-                .placeholder_color(move || color(faint()))
-                .text_size(px(theme::BODY_SIZE))
-                .text_color(fg)
-                .w(px(180.0))
-                .h(px(theme::CONTROL_HEIGHT))
-                .px(px(10.0))
-                .rounded(px(CONTROL_RADIUS))
-                .bg(theme::control_fill_default())
-                .border_1()
-                .border_color(theme::control_stroke_default())
-                .hover(|s| s.bg(theme::control_fill_secondary()))
-                .inline_style(center_input_text())
-                .focus(move |s| {
-                    s.bg(theme::control_fill_input_active())
-                        .border_color(move || nsh_base::theme().primary)
-                }),
         )
 }
 

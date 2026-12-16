@@ -449,7 +449,8 @@ fn open_settings_window(
     } else {
         Backdrop::None
     });
-    attrs.min_size = Some(Some(size(px(440.0), px(420.0))));
+    attrs.resizable = Some(false);
+    attrs.maximizable = Some(false);
     // Intercept close to save pending prefix edits; Escape never closes Settings.
     attrs.close_on_press = Some(false);
     attrs.close_on_escape = Some(false);
