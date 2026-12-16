@@ -20,8 +20,8 @@ use crate::widget::disabled_card;
 #[cfg(not(target_os = "macos"))]
 use crate::widget::icon_choice;
 use crate::widget::{
-    card_group, center_input_text, choice, focus_ring, row_frame, segmented_track, setting_card,
-    toggle_card,
+    card_group, center_input_text, choice, row_frame, segmented_track, setting_card, toggle_card,
+    toggle_card_hint, FocusRing,
 };
 
 const REPO_URL: &str = env!("CARGO_PKG_REPOSITORY");
@@ -104,40 +104,42 @@ fn section(
 
 fn select_trigger(label: impl IntoReactive<SharedString>) -> impl IntoElement {
     let glass = theme::glass_available();
-    view()
-        .w(px(160.0))
-        .h(px(theme::CONTROL_HEIGHT))
-        .px(px(12.0))
-        .flex_row()
-        .items_center()
-        .justify_between()
-        .gap(px(8.0))
-        .rounded(px(CONTROL_RADIUS))
-        .bg(if glass {
-            theme::glass_button_bg()
-        } else {
-            theme::control_fill_default()
-        })
-        .border_1()
-        .border_color(theme::control_stroke_default())
-        .hover(move |s| {
-            s.bg(if glass {
-                theme::glass_button_hover()
-            } else {
-                theme::control_fill_secondary()
-            })
-        })
-        .active(move |s| {
-            s.bg(if glass {
-                theme::glass_button_active()
-            } else {
-                theme::control_fill_tertiary()
-            })
-        })
-        .when(glass, |v| {
-            v.glass_effect(GlassEffect::Regular.interactive())
-        })
-        .focus_visible(focus_ring)
+    FocusRing::new()
+        .apply(
+            view()
+                .w(px(160.0))
+                .h(px(theme::CONTROL_HEIGHT))
+                .px(px(12.0))
+                .flex_row()
+                .items_center()
+                .justify_between()
+                .gap(px(8.0))
+                .rounded(px(CONTROL_RADIUS))
+                .bg(if glass {
+                    theme::glass_button_bg()
+                } else {
+                    theme::control_fill_default()
+                })
+                .border_1()
+                .border_color(theme::control_stroke_default())
+                .hover(move |s| {
+                    s.bg(if glass {
+                        theme::glass_button_hover()
+                    } else {
+                        theme::control_fill_secondary()
+                    })
+                })
+                .active(move |s| {
+                    s.bg(if glass {
+                        theme::glass_button_active()
+                    } else {
+                        theme::control_fill_tertiary()
+                    })
+                })
+                .when(glass, |v| {
+                    v.glass_effect(GlassEffect::Regular.interactive())
+                }),
+        )
         .child(
             text(label)
                 .text_size(px(theme::BODY_SIZE))
@@ -301,7 +303,6 @@ pub(crate) fn settings_view(core: &Rc<Core>) -> impl IntoElement {
         }
     };
 
-    // Error banner: save failure takes precedence over the load notice.
     let core_banner = Rc::clone(&core);
     let banner = dynamic(move || -> Option<AnyElement> {
         let lang = form.lang.get();
@@ -337,7 +338,6 @@ pub(crate) fn settings_view(core: &Rc<Core>) -> impl IntoElement {
         }
     });
 
-    // ---- General: language select ----
     let lang_select_core = Rc::clone(&core);
     let lang_select = select()
         .items(lang_items)
@@ -361,7 +361,6 @@ pub(crate) fn settings_view(core: &Rc<Core>) -> impl IntoElement {
         .render_item(render_select_item)
         .trigger(select_trigger(move || form.lang.get().label().to_string()));
 
-    // ---- General: sample interval segmented buttons ----
     let mut interval_row = segmented_track().flex_wrap();
     for (i, interval_ms) in ALLOWED_INTERVAL_MS.iter().enumerate() {
         let secs = *interval_ms / 1000;
@@ -376,10 +375,8 @@ pub(crate) fn settings_view(core: &Rc<Core>) -> impl IntoElement {
         ));
     }
 
-    // ---- General: auto start switch ----
     let auto_start_change = Rc::clone(&core);
 
-    // ---- Display: theme segmented buttons (not on macOS) ----
     #[cfg(not(target_os = "macos"))]
     let theme_row = {
         const KEYS: [&str; 3] = ["theme.auto", "theme.light", "theme.dark"];
@@ -459,50 +456,39 @@ pub(crate) fn settings_view(core: &Rc<Core>) -> impl IntoElement {
         .into_element(),
     );
     display_rows.push(
-        toggle_card(
+        toggle_card_hint(
             icons::cpu(),
-            move || {
-                let lang = form.lang.get();
-                let base = t(lang, "settings.show_resources");
-                if resources_last() {
-                    format!("{base} — {}", t(lang, "settings.keep_one_hint"))
-                } else {
-                    base.to_string()
-                }
-            },
+            move || t(form.lang.get(), "settings.show_resources").to_string(),
             move || form.show_resources.get(),
             resources_last,
             move |checked| {
                 form.show_resources.set(checked);
                 resources_change.save();
             },
+            move || {
+                resources_last().then(|| t(form.lang.get(), "settings.keep_one_hint").to_string())
+            },
         )
         .into_element(),
     );
     display_rows.push(
-        toggle_card(
+        toggle_card_hint(
             icons::network(),
-            move || {
-                let lang = form.lang.get();
-                let base = t(lang, "settings.show_network");
-                if network_last() {
-                    format!("{base} — {}", t(lang, "settings.keep_one_hint"))
-                } else {
-                    base.to_string()
-                }
-            },
+            move || t(form.lang.get(), "settings.show_network").to_string(),
             move || form.show_network.get(),
             network_last,
             move |checked| {
                 form.show_network.set(checked);
                 network_change.save();
             },
+            move || {
+                network_last().then(|| t(form.lang.get(), "settings.keep_one_hint").to_string())
+            },
         )
         .into_element(),
     );
     let display_cards = card_group(display_rows);
 
-    // ---- Layout section (Windows) ----
     #[cfg(windows)]
     let layout_section = {
         let core_anchor = Rc::clone(&core);
@@ -656,7 +642,6 @@ pub(crate) fn settings_view(core: &Rc<Core>) -> impl IntoElement {
         })
     };
 
-    // ---- Prefixes rows ----
     let prefix_rows: Vec<AnyElement> = vec![
         prefix_card(&core, "settings.cpu", icons::cpu(), form.prefix_cpu, "CPU").into_element(),
         prefix_card(
@@ -686,7 +671,6 @@ pub(crate) fn settings_view(core: &Rc<Core>) -> impl IntoElement {
     ];
     let prefix_cards = card_group(prefix_rows);
 
-    // ---- Footer: version link ----
     let version_label = format!("SysVitals {SV_BUILD_ID}");
     let footer = view()
         .w_full()
@@ -694,21 +678,23 @@ pub(crate) fn settings_view(core: &Rc<Core>) -> impl IntoElement {
         .justify_center()
         .flex_row()
         .child(
-            button()
-                .role(AccessibilityRole::Link)
-                .accessibility_label(version_label.clone())
-                .on_press(|| {
-                    let _answer = open_url(REPO_URL);
-                })
-                .h(px(theme::CONTROL_HEIGHT))
-                .px(px(12.0))
-                .flex_row()
-                .items_center()
-                .justify_center()
-                .rounded(px(CONTROL_RADIUS))
-                .hover(|s| s.bg(theme::subtle_fill_secondary()))
-                .active(|s| s.bg(theme::subtle_fill_tertiary()))
-                .focus_visible(focus_ring)
+            FocusRing::new()
+                .apply_button(
+                    button()
+                        .role(AccessibilityRole::Link)
+                        .accessibility_label(version_label.clone())
+                        .on_press(|| {
+                            let _answer = open_url(REPO_URL);
+                        })
+                        .h(px(theme::CONTROL_HEIGHT))
+                        .px(px(12.0))
+                        .flex_row()
+                        .items_center()
+                        .justify_center()
+                        .rounded(px(CONTROL_RADIUS))
+                        .hover(|s| s.bg(theme::subtle_fill_secondary()))
+                        .active(|s| s.bg(theme::subtle_fill_tertiary())),
+                )
                 .child(
                     text(version_label)
                         .text_size(px(theme::CAPTION_SIZE))

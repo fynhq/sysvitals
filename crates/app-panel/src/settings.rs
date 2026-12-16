@@ -40,8 +40,7 @@ pub(crate) fn next_gen() -> u64 {
     NEXT_GEN.fetch_add(1, Ordering::Relaxed)
 }
 
-// The reactive form state. Every field is a signal owned by the app root so
-// it survives window replacement and is readable from close handlers.
+// Owned by the app root so form state survives window replacement.
 #[derive(Clone, Copy)]
 pub(crate) struct Form {
     pub(crate) lang: Signal<Language>,
@@ -109,7 +108,6 @@ impl Form {
     }
 }
 
-// Shared, non-reactive settings bookkeeping and the save pipeline.
 pub(crate) struct Core {
     pub(crate) form: Form,
     pub(crate) save_enabled: bool,
@@ -229,8 +227,6 @@ impl Core {
         result.is_ok()
     }
 
-    // Saves after a short quiet period; the prefix text fields call this on
-    // every keystroke so the file is not written mid-edit.
     pub(crate) fn schedule_save(self: &Rc<Self>) {
         let seq = self.debounce_seq.get().wrapping_add(1);
         self.debounce_seq.set(seq);
@@ -243,7 +239,6 @@ impl Core {
         });
     }
 
-    // Truncates one prefix field to the maximum length (on submit/blur).
     pub(crate) fn commit_prefix(&self, field: Signal<String>) {
         let current = field.get_untracked();
         let cleaned: String = current.chars().take(MAX_PREFIX_CHARS).collect();
@@ -279,8 +274,6 @@ fn write_ready_marker(path: Option<&std::path::Path>) {
     }
 }
 
-// Starts the settings mode: loads the config, opens the window and starts
-// the panel request loop. Returns once the window is open.
 pub(crate) fn start() {
     install_panic_hook();
     let started = Instant::now();
@@ -338,7 +331,6 @@ pub(crate) fn start() {
     let displays = displays();
     let placement = placement::settings_placement(anchor.as_ref(), &displays);
 
-    // Bring the process into the Dock before the window appears (macOS).
     let core_open = Rc::clone(&core);
     let slot_open = Rc::clone(&slot);
     let ready_open = ready_file.clone();
@@ -381,8 +373,7 @@ pub(crate) fn start() {
         );
     });
 
-    // Native events must be polled from the engine thread: taskbar shape for
-    // the Windows layout card.
+    // Windows layout probes are polled on the engine thread.
     #[cfg(windows)]
     {
         let form = core.form;
@@ -398,7 +389,6 @@ pub(crate) fn start() {
         });
     }
 
-    // Save pending edits on any quit path and clear the ready marker.
     let core_quit = Rc::clone(&core);
     let ready_quit = ready_file.clone();
     on_app_quit(move || {
@@ -499,9 +489,8 @@ fn open_settings_window(
     } else {
         Backdrop::None
     });
-    attrs.min_size = Some(Some(size(px(480.0), px(420.0))));
-    // Close is intercepted so pending prefix edits are saved first; Escape
-    // never closes Settings (it only saves on blur).
+    attrs.min_size = Some(Some(size(px(440.0), px(420.0))));
+    // Intercept close to save pending prefix edits; Escape never closes Settings.
     attrs.close_on_press = Some(false);
     attrs.close_on_escape = Some(false);
 
@@ -568,8 +557,6 @@ fn open_settings_window(
     Some(opened)
 }
 
-// The NSH runner window class carries the app's caption icon; drop it once
-// the native window exists, matching the system Settings title bar.
 #[cfg(windows)]
 fn spawn_hide_caption_icon(win: WindowRef) {
     spawn(async move {

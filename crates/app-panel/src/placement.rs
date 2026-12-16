@@ -11,8 +11,6 @@ pub(crate) struct Placement {
     pub(crate) origin: Point<Points>,
     pub(crate) width: f32,
     pub(crate) height: f32,
-    // The history popup is anchored beside an indicator (frameless popup)
-    // rather than a normal centred window.
     pub(crate) anchored: bool,
 }
 
@@ -25,8 +23,6 @@ fn rect_of(bounds: &Bounds<Points>) -> Rect {
     )
 }
 
-// The display for `anchor`: the one whose bounds contain the anchor centre,
-// else whose visible area does, else the primary display.
 pub(crate) fn display_for_anchor<'a>(
     anchor: Option<&AnchorRect>,
     displays: &'a [Display],
@@ -49,10 +45,8 @@ pub(crate) fn display_for_anchor<'a>(
         .or_else(|| displays.first())
 }
 
-// Centres the settings window (520x680, wide enough for single-row
-// SettingsCards) on the work area beside the anchor.
 pub(crate) fn settings_placement(anchor: Option<&AnchorRect>, displays: &[Display]) -> Placement {
-    const SETTINGS_WIDTH: f32 = 520.0;
+    const SETTINGS_WIDTH: f32 = 460.0;
     const SETTINGS_HEIGHT: f32 = 680.0;
     let display = display_for_anchor(anchor, displays);
     let Some(display) = display else {
@@ -77,8 +71,6 @@ pub(crate) fn settings_placement(anchor: Option<&AnchorRect>, displays: &[Displa
     }
 }
 
-// Places the history popup (680x390) beside the anchor: 8 px above or below
-// the indicator, kept inside the display's work area.
 pub(crate) fn history_placement(anchor: Option<&AnchorRect>, displays: &[Display]) -> Placement {
     const POPUP_GAP: f32 = 8.0;
     const POPUP_WIDTH: f32 = 680.0;
@@ -129,7 +121,6 @@ mod tests {
 
     fn display(x: f32, y: f32, w: f32, h: f32) -> Display {
         let bounds = Bounds::new(point(px(x), px(y)), size(px(w), px(h)));
-        // Visible area loses a 40 pt taskbar at the bottom.
         let visible = Bounds::new(point(px(x), px(y)), Size::new(px(w), px(h - 40.0)));
         Display::new(DisplayId(1), bounds, visible, true)
     }
@@ -156,9 +147,9 @@ mod tests {
     fn the_settings_window_is_centred_inside_a_short_work_area() {
         let displays = [display(0.0, 0.0, 1280.0, 640.0)];
         let placement = settings_placement(None, &displays);
-        assert_eq!(placement.width, 520.0);
+        assert_eq!(placement.width, 460.0);
         assert_eq!(placement.height, 568.0);
-        assert_eq!(placement.origin.x.0, 380.0);
+        assert_eq!(placement.origin.x.0, 410.0);
         assert_eq!(placement.origin.y.0, 16.0);
     }
 

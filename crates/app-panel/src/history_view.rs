@@ -23,7 +23,7 @@ use crate::chart::{
 };
 use crate::icons;
 use crate::theme::{self, CONTROL_RADIUS};
-use crate::widget::{choice, divider, focus_ring, segmented_track};
+use crate::widget::{choice, divider, segmented_track, FocusRing};
 
 fn open_store_for_read(path: &std::path::Path) -> Result<Store, String> {
     let has_db = path
@@ -42,8 +42,6 @@ fn static_retry_delay(attempts: u32) -> Duration {
     Duration::from_millis(STEPS_MS[(attempts as usize).min(STEPS_MS.len() - 1)])
 }
 
-// Per-window history state. Non-reactive bookkeeping lives in `Cell`s;
-// `rev` bumps whenever what the UI shows may have changed.
 struct HistoryInner {
     lang: Signal<Language>,
     range: Signal<TimeRange>,
@@ -298,8 +296,6 @@ fn chart_ticks(labels: &[(f32, String)], max_index: f64) -> (Vec<f64>, Rc<Vec<(f
     (ticks, Rc::new(texts))
 }
 
-// Builds the data-dependent part of the history window (legend, chart and
-// status). Called inside `dynamic`, so it reads `rev` for updates.
 fn history_body(inner: Rc<HistoryInner>, hover: Signal<Option<u32>>) -> AnyElement {
     let _ = inner.rev.get();
     let lang_sig = inner.lang;
@@ -326,7 +322,6 @@ fn history_body(inner: Rc<HistoryInner>, hover: Signal<Option<u32>>) -> AnyEleme
 
     let pts = loaded_query.map_or_else(Vec::new, |q| points(q, &buckets));
 
-    // ---- Legend ----
     let mut legend = view()
         .w_full()
         .flex_row()
@@ -397,7 +392,6 @@ fn history_body(inner: Rc<HistoryInner>, hover: Signal<Option<u32>>) -> AnyEleme
         );
     }
 
-    // ---- Chart ----
     let chart_label = t(lang, "chart.a11y.chart").to_string();
     let range_label = range.label(lang).to_string();
     let chart_description = match latest {
@@ -414,8 +408,6 @@ fn history_body(inner: Rc<HistoryInner>, hover: Signal<Option<u32>>) -> AnyEleme
         None => format!("{} {}", t(lang, "chart.a11y.range"), range_label),
     };
 
-    // Axis labels are drawn outside the plot: leave room on the left for
-    // the y labels and below for the x labels so they stay clear of the edges.
     let mut chart_area = view()
         .flex_1()
         .w_full()
@@ -534,7 +526,6 @@ fn history_body(inner: Rc<HistoryInner>, hover: Signal<Option<u32>>) -> AnyEleme
         chart_area = chart_area.child(plot_el);
     }
 
-    // ---- Hover tooltip strip (fixed height so the chart never shifts) ----
     let hover_pts = Rc::new(pts);
     let hover_strip = view()
         .h(px(18.0))
@@ -575,7 +566,6 @@ fn history_body(inner: Rc<HistoryInner>, hover: Signal<Option<u32>>) -> AnyEleme
             }
         }));
 
-    // ---- Status overlay (loading / error / empty) ----
     let status: Option<(String, Option<String>, bool)> = if loading {
         Some((t(lang, "chart.loading").to_string(), None, false))
     } else if data_error {
@@ -657,8 +647,6 @@ fn history_body(inner: Rc<HistoryInner>, hover: Signal<Option<u32>>) -> AnyEleme
         .into_element()
 }
 
-// The history popup's root view. Runs once per window open; all per-window
-// signals and tasks belong to the window and are disposed when it closes.
 pub(crate) fn history_view(lang: Signal<Language>) -> impl IntoElement {
     let initial_lang = lang.get_untracked();
     let inner = Rc::new(HistoryInner {
@@ -690,7 +678,6 @@ pub(crate) fn history_view(lang: Signal<Language>) -> impl IntoElement {
         ),
     );
 
-    // Initial load after the first frame, then the 3 s refresh loop.
     let loop_inner = Rc::clone(&inner);
     spawn(async move {
         timer(Duration::from_millis(16)).await;
@@ -721,13 +708,11 @@ pub(crate) fn history_view(lang: Signal<Language>) -> impl IntoElement {
     let lang_sig = inner.lang;
     let range_sig = inner.range;
 
-    // Cmd/Ctrl+C copies the visible range, mirroring the copy button.
     let shortcut_inner = Rc::clone(&inner);
     on_key("mod+c", move |_| {
         shortcut_inner.copy_from_shortcut();
     });
 
-    // ---- Header: title, range buttons, copy button ----
     let mut range_buttons =
         segmented_track().label(move || SharedString::from(t(lang_sig.get(), "chart.a11y.range")));
     for r in TimeRange::ALL {
@@ -755,72 +740,74 @@ pub(crate) fn history_view(lang: Signal<Language>) -> impl IntoElement {
     let icon_inner = Rc::clone(&inner);
     let text_inner = Rc::clone(&inner);
     let glass = theme::glass_available();
-    let copy_button = button()
-        .disabled(move || {
-            let _ = disabled_inner.rev.get();
-            !disabled_inner.copy_available()
-        })
-        .disabled_style(|s| {
-            s.bg(theme::control_fill_disabled())
-                .border_color(theme::control_stroke_default())
-        })
-        .accessibility_label(move || {
-            let _ = tip_inner.rev.get();
-            let lang = tip_inner.lang.get();
-            let copied = tip_inner.copied.get();
-            let failed = tip_inner.copy_failed.get();
-            let tip_key = if copied {
-                "chart.copied"
-            } else if failed {
-                "chart.copy_failed"
-            } else if !tip_inner.copy_available() {
-                if tip_inner.loading.get() {
-                    "chart.loading"
-                } else if tip_inner.error.get() {
-                    "chart.error"
+    let copy_button = FocusRing::new()
+        .apply_button(
+            button()
+                .disabled(move || {
+                    let _ = disabled_inner.rev.get();
+                    !disabled_inner.copy_available()
+                })
+                .disabled_style(|s| {
+                    s.bg(theme::control_fill_disabled())
+                        .border_color(theme::control_stroke_default())
+                })
+                .accessibility_label(move || {
+                    let _ = tip_inner.rev.get();
+                    let lang = tip_inner.lang.get();
+                    let copied = tip_inner.copied.get();
+                    let failed = tip_inner.copy_failed.get();
+                    let tip_key = if copied {
+                        "chart.copied"
+                    } else if failed {
+                        "chart.copy_failed"
+                    } else if !tip_inner.copy_available() {
+                        if tip_inner.loading.get() {
+                            "chart.loading"
+                        } else if tip_inner.error.get() {
+                            "chart.error"
+                        } else {
+                            "chart.no_data"
+                        }
+                    } else {
+                        "chart.copy_csv"
+                    };
+                    SharedString::from(t(lang, tip_key))
+                })
+                .on_press(move || {
+                    copy_inner.copy_csv();
+                })
+                .h(px(theme::CONTROL_HEIGHT))
+                .px(px(12.0))
+                .flex_row()
+                .items_center()
+                .justify_center()
+                .gap(px(8.0))
+                .rounded(px(CONTROL_RADIUS))
+                .bg(if glass {
+                    theme::glass_button_bg()
                 } else {
-                    "chart.no_data"
-                }
-            } else {
-                "chart.copy_csv"
-            };
-            SharedString::from(t(lang, tip_key))
-        })
-        .on_press(move || {
-            copy_inner.copy_csv();
-        })
-        .h(px(theme::CONTROL_HEIGHT))
-        .px(px(12.0))
-        .flex_row()
-        .items_center()
-        .justify_center()
-        .gap(px(8.0))
-        .rounded(px(CONTROL_RADIUS))
-        .bg(if glass {
-            theme::glass_button_bg()
-        } else {
-            theme::control_fill_default()
-        })
-        .border_1()
-        .border_color(theme::control_stroke_default())
-        .hover(move |s| {
-            s.bg(if glass {
-                theme::glass_button_hover()
-            } else {
-                theme::control_fill_secondary()
-            })
-        })
-        .active(move |s| {
-            s.bg(if glass {
-                theme::glass_button_active()
-            } else {
-                theme::control_fill_tertiary()
-            })
-        })
-        .when(glass, |v| {
-            v.glass_effect(GlassEffect::Regular.interactive())
-        })
-        .focus_visible(focus_ring)
+                    theme::control_fill_default()
+                })
+                .border_1()
+                .border_color(theme::control_stroke_default())
+                .hover(move |s| {
+                    s.bg(if glass {
+                        theme::glass_button_hover()
+                    } else {
+                        theme::control_fill_secondary()
+                    })
+                })
+                .active(move |s| {
+                    s.bg(if glass {
+                        theme::glass_button_active()
+                    } else {
+                        theme::control_fill_tertiary()
+                    })
+                })
+                .when(glass, |v| {
+                    v.glass_effect(GlassEffect::Regular.interactive())
+                }),
+        )
         .child(dynamic({
             move || -> AnyElement {
                 let _ = icon_inner.rev.get();

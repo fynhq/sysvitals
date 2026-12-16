@@ -1,23 +1,68 @@
 //! Shared native-style controls for the panel windows: WinUI 3 metrics on Windows, macOS HIG metrics on macOS.
 
 use nsh_base::button;
-use nsh_core::element::StyleRefinement;
 use nsh_core::prelude::*;
 use nsh_core::Checked;
 use nsh_core::GlassEffect;
 
 use crate::theme::{self, CONTROL_RADIUS};
 
-pub(crate) fn focus_ring(s: StyleRefinement) -> StyleRefinement {
-    if theme::IS_MACOS {
-        s.outline(px(3.0))
-            .outline_color(move || nsh_base::theme().primary.opacity(0.55))
-            .outline_offset(px(1.0))
-    } else {
-        s.outline(px(2.0))
-            .outline_color(theme::focus_outer())
-            .outline_offset(px(2.0))
+// Lights on keyboard focus arrival only; NSH's focus-visible also lights on any key typed while pointer-focused.
+#[derive(Clone, Copy)]
+pub(crate) struct FocusRing {
+    shown: Signal<bool>,
+}
+
+impl FocusRing {
+    pub(crate) fn new() -> Self {
+        Self {
+            shown: signal(false),
+        }
     }
+
+    pub(crate) fn apply<E: Interactive>(self, el: E) -> E {
+        let shown = self.shown;
+        ring_style(
+            el.on_focus(move || mark_keyboard_focus(shown))
+                .on_blur(move || shown.set(false)),
+            self.shown,
+        )
+    }
+
+    pub(crate) fn apply_button<C: ComponentBuilder>(self, el: C) -> C {
+        let shown = self.shown;
+        let focus: Listener<EventPayload> = IntoListener::into_listener(move |_: &EventPayload| {
+            mark_keyboard_focus(shown);
+        });
+        let blur: Listener<EventPayload> = IntoListener::into_listener(move |_: &EventPayload| {
+            shown.set(false);
+        });
+        ring_style(
+            el.__listen(EventKind::Focus, focus)
+                .__listen(EventKind::Blur, blur),
+            self.shown,
+        )
+    }
+}
+
+fn mark_keyboard_focus(shown: Signal<bool>) {
+    shown.set(input_modality() != Some(nsh_core::platform::InputModality::Pointer));
+}
+
+fn ring_style<E: Styled>(el: E, shown: Signal<bool>) -> E {
+    let mac = theme::IS_MACOS;
+    let (width, offset) = if mac { (3.0, 1.0) } else { (2.0, 2.0) };
+    el.outline(px(width))
+        .outline_offset(px(offset))
+        .outline_color(move || {
+            if !shown.get() {
+                AdaptiveColor::TRANSPARENT
+            } else if mac {
+                nsh_base::theme().primary.opacity(0.55)
+            } else {
+                theme::focus_outer()
+            }
+        })
 }
 
 pub(crate) fn card() -> View {
@@ -53,7 +98,6 @@ pub(crate) fn card() -> View {
     }
 }
 
-// Centers single-line input text within a fixed-height field.
 pub(crate) fn center_input_text() -> nsh_core::element::Style {
     nsh_core::element::Style::default().with(
         nsh_core::StyleKey::TextAlignVertical,
@@ -65,7 +109,6 @@ pub(crate) fn divider() -> View {
     view().h(px(1.0)).w_full().bg(theme::divider_color())
 }
 
-// A hairline inset by the macOS row padding.
 pub(crate) fn inset_divider() -> impl IntoElement {
     view()
         .w_full()
@@ -73,8 +116,6 @@ pub(crate) fn inset_divider() -> impl IntoElement {
         .child(view().h(px(1.0)).w_full().bg(theme::divider_color()))
 }
 
-// One settings row: its own SettingsCard on Windows, a padded row inside a
-// grouped box on macOS.
 pub(crate) fn row_frame() -> View {
     if theme::IS_MACOS {
         view()
@@ -87,8 +128,6 @@ pub(crate) fn row_frame() -> View {
     }
 }
 
-// Stacks rows: one SettingsCard per row on Windows, one grouped box with
-// inset dividers on macOS.
 pub(crate) fn card_group(rows: Vec<AnyElement>) -> AnyElement {
     if theme::IS_MACOS {
         let mut group = card();
@@ -109,8 +148,6 @@ pub(crate) fn card_group(rows: Vec<AnyElement>) -> AnyElement {
     }
 }
 
-// A segmented control's track: gray rounded track on macOS, a plain row on
-// Windows.
 pub(crate) fn segmented_track() -> View {
     if theme::IS_MACOS {
         let glass = theme::glass_available();
@@ -147,13 +184,13 @@ fn card_head(icon: Svg, label: impl IntoReactive<SharedString>) -> impl IntoElem
         )
         .child(
             text(label)
+                .number_of_lines(1)
+                .text_overflow(nsh_core::EllipsizeMode::Tail)
                 .text_size(px(theme::BODY_SIZE))
                 .text_color(move || nsh_base::theme().foreground),
         )
 }
 
-// A settings row with a 20 px (18 px on macOS) icon, the header and the
-// control on the trailing edge.
 pub(crate) fn setting_card(
     icon: Svg,
     label: impl IntoReactive<SharedString>,
@@ -168,7 +205,6 @@ pub(crate) fn setting_card(
         .child(view().flex_shrink_0().child(control))
 }
 
-// A read-only SettingsCard explaining why an option is unavailable.
 #[cfg(windows)]
 pub(crate) fn disabled_card(
     icon: Svg,
@@ -204,7 +240,6 @@ pub(crate) fn disabled_card(
         )
 }
 
-// A settings row whose whole surface is a switch.
 pub(crate) fn toggle_card<C, D, L, F>(
     icon: Svg,
     label: L,
@@ -218,6 +253,49 @@ where
     L: Fn() -> String + Clone + 'static,
     F: Fn(bool) + 'static,
 {
+    toggle_card_inner(
+        icon,
+        label,
+        checked,
+        disabled,
+        on_change,
+        None::<fn() -> Option<String>>,
+    )
+}
+
+pub(crate) fn toggle_card_hint<C, D, L, H, F>(
+    icon: Svg,
+    label: L,
+    checked: C,
+    disabled: D,
+    on_change: F,
+    hint: H,
+) -> impl IntoElement
+where
+    C: Fn() -> bool + Clone + 'static,
+    D: Fn() -> bool + Clone + 'static,
+    L: Fn() -> String + Clone + 'static,
+    H: Fn() -> Option<String> + Clone + 'static,
+    F: Fn(bool) + 'static,
+{
+    toggle_card_inner(icon, label, checked, disabled, on_change, Some(hint))
+}
+
+fn toggle_card_inner<C, D, L, H, F>(
+    icon: Svg,
+    label: L,
+    checked: C,
+    disabled: D,
+    on_change: F,
+    hint: Option<H>,
+) -> impl IntoElement
+where
+    C: Fn() -> bool + Clone + 'static,
+    D: Fn() -> bool + Clone + 'static,
+    L: Fn() -> String + Clone + 'static,
+    H: Fn() -> Option<String> + Clone + 'static,
+    F: Fn(bool) + 'static,
+{
     let state_checked = checked.clone();
     let state_disabled = disabled.clone();
     let label_a11y = label.clone();
@@ -228,31 +306,56 @@ where
     let icon_color = disabled;
     let icon_size = if theme::IS_MACOS { 18.0 } else { 20.0 };
     let head_gap = if theme::IS_MACOS { 10.0 } else { 20.0 };
-    row_frame()
-        .role(AccessibilityRole::Switch)
-        .label(move || SharedString::from(label_a11y()))
-        .accessibility_state(move || AccessibilityState {
-            checked: Some(if state_checked() {
-                Checked::True
-            } else {
-                Checked::False
-            }),
-            disabled: state_disabled(),
-            ..AccessibilityState::default()
-        })
-        .disabled(press_disabled.clone())
-        .when(!theme::IS_MACOS, |frame| {
-            frame.disabled_style(|s| {
-                s.bg(theme::control_fill_disabled())
-                    .border_color(theme::control_stroke_default())
-            })
-        })
-        .on_press(move |_: &()| {
-            if !press_disabled() {
-                on_change(!press_checked());
+    let caption = hint.clone().map(|hint| {
+        dynamic(move || -> AnyElement {
+            match hint() {
+                Some(line) => view()
+                    .pt(px(2.0))
+                    .child(
+                        text(line)
+                            .number_of_lines(1)
+                            .text_overflow(nsh_core::EllipsizeMode::Tail)
+                            .text_size(px(theme::CAPTION_SIZE))
+                            .text_color(theme::text_disabled()),
+                    )
+                    .into_element(),
+                None => view().into_element(),
             }
         })
-        .focus_visible(focus_ring)
+    });
+    let description = hint;
+    FocusRing::new()
+        .apply(
+            row_frame()
+                .role(AccessibilityRole::Switch)
+                .label(move || SharedString::from(label_a11y()))
+                .accessibility_state(move || AccessibilityState {
+                    checked: Some(if state_checked() {
+                        Checked::True
+                    } else {
+                        Checked::False
+                    }),
+                    disabled: state_disabled(),
+                    ..AccessibilityState::default()
+                })
+                .when_some(description, |frame, hint| {
+                    frame.accessibility_description(move || {
+                        SharedString::from(hint().unwrap_or_default())
+                    })
+                })
+                .disabled(press_disabled.clone())
+                .when(!theme::IS_MACOS, |frame| {
+                    frame.disabled_style(|s| {
+                        s.bg(theme::control_fill_disabled())
+                            .border_color(theme::control_stroke_default())
+                    })
+                })
+                .on_press(move |_: &()| {
+                    if !press_disabled() {
+                        on_change(!press_checked());
+                    }
+                }),
+        )
         .flex_row()
         .items_center()
         .justify_between()
@@ -276,22 +379,29 @@ where
                         }),
                 )
                 .child(
-                    text(label)
-                        .text_size(px(theme::BODY_SIZE))
-                        .text_color(move || {
-                            if text_color() {
-                                theme::text_disabled()
-                            } else {
-                                nsh_base::theme().foreground
-                            }
-                        }),
+                    view()
+                        .flex_col()
+                        .flex_shrink(1.0)
+                        .min_w(px(0.0))
+                        .child(
+                            text(label)
+                                .number_of_lines(1)
+                                .text_overflow(nsh_core::EllipsizeMode::Tail)
+                                .text_size(px(theme::BODY_SIZE))
+                                .text_color(move || {
+                                    if text_color() {
+                                        theme::text_disabled()
+                                    } else {
+                                        nsh_base::theme().foreground
+                                    }
+                                }),
+                        )
+                        .when_some(caption, |column, caption| column.child(caption)),
                 ),
         )
         .child(switch(checked, switch_disabled))
 }
 
-// A segmented button: WinUI accent fill on Windows, a raised white/gray
-// segment on a macOS gray track on macOS.
 pub(crate) fn choice<S, L, F>(selected: S, label: L, on_press: F) -> impl IntoElement
 where
     S: Fn() -> bool + Clone + 'static,
@@ -358,46 +468,48 @@ where
             }
         }
     };
-    button()
-        .selected(selected)
-        .on_press(on_press)
-        .h(px(if mac {
-            theme::CONTROL_HEIGHT - 4.0
-        } else {
-            theme::CONTROL_HEIGHT
-        }))
-        .px(px(if mac { 10.0 } else { 12.0 }))
-        .flex_row()
-        .items_center()
-        .justify_center()
-        .gap(px(4.0))
-        .rounded(px(CONTROL_RADIUS))
-        .border_1()
-        .bg(move || {
-            if mac {
-                if sel_bg() {
-                    theme::segment_selected()
+    FocusRing::new()
+        .apply_button(
+            button()
+                .selected(selected)
+                .on_press(on_press)
+                .h(px(if mac {
+                    theme::CONTROL_HEIGHT - 4.0
                 } else {
-                    AdaptiveColor::TRANSPARENT
-                }
-            } else if sel_bg() {
-                nsh_base::theme().primary
-            } else {
-                theme::control_fill_default()
-            }
-        })
-        .border_color(move || {
-            if mac {
-                AdaptiveColor::TRANSPARENT
-            } else if sel_border() {
-                nsh_base::theme().primary
-            } else {
-                theme::control_stroke_default()
-            }
-        })
-        .hover(move |s| s.bg(hover_bg).border_color(hover_border))
-        .active(move |s| s.bg(active_bg).border_color(active_border))
-        .focus_visible(focus_ring)
+                    theme::CONTROL_HEIGHT
+                }))
+                .px(px(if mac { 10.0 } else { 12.0 }))
+                .flex_row()
+                .items_center()
+                .justify_center()
+                .gap(px(4.0))
+                .rounded(px(CONTROL_RADIUS))
+                .border_1()
+                .bg(move || {
+                    if mac {
+                        if sel_bg() {
+                            theme::segment_selected()
+                        } else {
+                            AdaptiveColor::TRANSPARENT
+                        }
+                    } else if sel_bg() {
+                        nsh_base::theme().primary
+                    } else {
+                        theme::control_fill_default()
+                    }
+                })
+                .border_color(move || {
+                    if mac {
+                        AdaptiveColor::TRANSPARENT
+                    } else if sel_border() {
+                        nsh_base::theme().primary
+                    } else {
+                        theme::control_stroke_default()
+                    }
+                })
+                .hover(move |s| s.bg(hover_bg).border_color(hover_border))
+                .active(move |s| s.bg(active_bg).border_color(active_border)),
+        )
         .child(
             text(label)
                 .text_size(px(theme::BODY_SIZE))
@@ -413,7 +525,6 @@ where
         )
 }
 
-// An icon-only segmented button (theme picker): its name is the tooltip.
 #[cfg(not(target_os = "macos"))]
 pub(crate) fn icon_choice<S, L, F>(
     selected: S,
@@ -471,35 +582,37 @@ where
     };
     let tip = label.clone();
     let a11y = label;
-    button()
-        .selected(selected)
-        .accessibility_label(move || SharedString::from(a11y()))
-        .tooltip(text(tip).text_size(px(theme::CAPTION_SIZE)))
-        .on_press(on_press)
-        .h(px(theme::CONTROL_HEIGHT))
-        .px(px(12.0))
-        .flex_row()
-        .items_center()
-        .justify_center()
-        .rounded(px(CONTROL_RADIUS))
-        .border_1()
-        .bg(move || {
-            if sel_bg() {
-                nsh_base::theme().primary
-            } else {
-                theme::control_fill_default()
-            }
-        })
-        .border_color(move || {
-            if sel_border() {
-                nsh_base::theme().primary
-            } else {
-                theme::control_stroke_default()
-            }
-        })
-        .hover(move |s| s.bg(hover_bg).border_color(hover_border))
-        .active(move |s| s.bg(active_bg).border_color(active_border))
-        .focus_visible(focus_ring)
+    FocusRing::new()
+        .apply_button(
+            button()
+                .selected(selected)
+                .accessibility_label(move || SharedString::from(a11y()))
+                .tooltip(text(tip).text_size(px(theme::CAPTION_SIZE)))
+                .on_press(on_press)
+                .h(px(theme::CONTROL_HEIGHT))
+                .px(px(12.0))
+                .flex_row()
+                .items_center()
+                .justify_center()
+                .rounded(px(CONTROL_RADIUS))
+                .border_1()
+                .bg(move || {
+                    if sel_bg() {
+                        nsh_base::theme().primary
+                    } else {
+                        theme::control_fill_default()
+                    }
+                })
+                .border_color(move || {
+                    if sel_border() {
+                        nsh_base::theme().primary
+                    } else {
+                        theme::control_stroke_default()
+                    }
+                })
+                .hover(move |s| s.bg(hover_bg).border_color(hover_border))
+                .active(move |s| s.bg(active_bg).border_color(active_border)),
+        )
         .child(icon().text_color(move || {
             if sel_icon() {
                 nsh_base::theme().primary_foreground
@@ -545,8 +658,6 @@ fn knob_margin(checked: bool, disabled: bool, hovered: bool, pressed: bool, mac:
     }
 }
 
-// A switch: WinUI ToggleSwitch (40x20, 12 px knob growing to 14/17x14) on
-// Windows; a macOS NSSwitch-style 38x22 pill with an 18 px white knob on macOS.
 pub(crate) fn switch<C, D>(checked: C, disabled: D) -> impl IntoElement
 where
     C: Fn() -> bool + Clone + 'static,
@@ -595,7 +706,11 @@ where
             if mac {
                 AdaptiveColor::TRANSPARENT
             } else if disabled() {
-                theme::control_stroke_strong_disabled()
+                if checked() {
+                    theme::accent_disabled()
+                } else {
+                    theme::control_stroke_strong_disabled()
+                }
             } else if checked() {
                 nsh_base::theme().primary
             } else {
