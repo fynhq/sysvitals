@@ -22,7 +22,7 @@ use crate::chart::{
     Y_TICK_COUNT,
 };
 use crate::icons;
-use crate::theme::{self, CONTROL_RADIUS};
+use crate::theme::{self, fg, text_secondary as dim, text_tertiary as faint, CONTROL_RADIUS};
 use crate::widget::{choice, divider, segmented_track, FocusRing};
 
 fn open_store_for_read(path: &std::path::Path) -> Result<Store, String> {
@@ -281,24 +281,12 @@ impl HistoryInner {
     }
 }
 
-fn fg() -> AdaptiveColor {
-    nsh_base::theme().foreground
-}
-
 fn tooltip_card_class() -> &'static str {
     if theme::IS_MACOS {
         "rounded-[6px] border border-border bg-popover px-2 py-1 shadow-lg"
     } else {
         "rounded-[4px] border border-border bg-popover px-2 py-1 shadow-lg"
     }
-}
-
-fn dim() -> AdaptiveColor {
-    theme::text_secondary()
-}
-
-fn faint() -> AdaptiveColor {
-    theme::text_tertiary()
 }
 
 fn chart_ticks(labels: &[(f32, String)], max_index: f64) -> (Vec<f64>, Rc<Vec<(f64, String)>>) {
@@ -674,12 +662,11 @@ fn history_body(inner: Rc<HistoryInner>, hover: Signal<Option<u32>>) -> AnyEleme
 }
 
 pub(crate) fn history_view(lang: Signal<Language>) -> impl IntoElement {
-    let initial_lang = lang.get_untracked();
     let inner = Rc::new(HistoryInner {
         lang,
         range: signal(TimeRange::Min5),
         buckets: RefCell::new(Vec::new()),
-        loading: Cell::new(false),
+        loading: Cell::new(true),
         error: Cell::new(false),
         query: RefCell::new(None),
         loaded_query: RefCell::new(None),
@@ -695,14 +682,6 @@ pub(crate) fn history_view(lang: Signal<Language>) -> impl IntoElement {
         copy_seq: Cell::new(0),
     });
     let hover = signal(Option::<u32>::None);
-    log_event(
-        "INFO",
-        &format!(
-            "history: popup starting (version={}, lang={:?})",
-            env!("CARGO_PKG_VERSION"),
-            initial_lang
-        ),
-    );
 
     let loop_inner = Rc::clone(&inner);
     spawn(async move {

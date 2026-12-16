@@ -14,7 +14,7 @@ use sysvitals_support::{log_event, SV_BUILD_ID};
 use crate::icons;
 use crate::settings::Core;
 use crate::settings_config::ConfigLoadNotice;
-use crate::theme::{self, CONTROL_RADIUS};
+use crate::theme::{self, fg, text_secondary as dim, text_tertiary as faint, CONTROL_RADIUS};
 #[cfg(windows)]
 use crate::widget::disabled_card;
 #[cfg(not(target_os = "macos"))]
@@ -26,43 +26,10 @@ use crate::widget::{
 
 const REPO_URL: &str = env!("CARGO_PKG_REPOSITORY");
 
-fn fg() -> AdaptiveColor {
-    nsh_base::theme().foreground
-}
-
-fn dim() -> AdaptiveColor {
-    theme::text_secondary()
-}
-
-fn faint() -> AdaptiveColor {
-    theme::text_tertiary()
-}
-
-fn lang_code(lang: Language) -> &'static str {
-    match lang {
-        Language::En => "en",
-        Language::Zh => "zh",
-        Language::Ru => "ru",
-        Language::Es => "es",
-        Language::Ja => "ja",
-        Language::Ko => "ko",
-        Language::Fr => "fr",
-        Language::Pt => "pt",
-        Language::De => "de",
-    }
-}
-
-fn lang_from_code(code: &str) -> Option<Language> {
-    Language::ALL
-        .iter()
-        .copied()
-        .find(|lang| lang_code(*lang) == code)
-}
-
 fn lang_items() -> Vec<SelectItem> {
     Language::ALL
         .iter()
-        .map(|lang| SelectItem::new(lang_code(*lang), lang.label()))
+        .map(|lang| SelectItem::new(lang.code(), lang.label()))
         .collect()
 }
 
@@ -341,12 +308,12 @@ pub(crate) fn settings_view(core: &Rc<Core>) -> impl IntoElement {
     let lang_select_core = Rc::clone(&core);
     let lang_select = select()
         .items(lang_items)
-        .value(move || SelectValue::from(Some(SharedString::from(lang_code(form.lang.get())))))
+        .value(move || SelectValue::from(Some(SharedString::from(form.lang.get().code()))))
         .on_change(move |value: &Option<SharedString>| {
             let Some(code) = value.as_deref() else {
                 return;
             };
-            let Some(lang) = lang_from_code(code) else {
+            let Some(lang) = Language::from_code(code) else {
                 return;
             };
             if lang != form.current_lang() {

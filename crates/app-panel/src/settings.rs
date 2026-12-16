@@ -192,6 +192,7 @@ impl Core {
             }
         };
         if self.last_saved_toml.borrow().as_deref() == Some(text.as_str()) {
+            self.form.save_failed.set(false);
             return true;
         }
         let result = cfg.save(&path);
