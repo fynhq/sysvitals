@@ -447,35 +447,49 @@ fn history_body(inner: Rc<HistoryInner>, hover: Signal<Option<u32>>) -> AnyEleme
         let (x_ticks, x_texts) = chart_ticks(&labels, max_index);
         let x_texts_fmt = Rc::clone(&x_texts);
         let hover_pts = Rc::new(pts.clone());
-        let hover_tooltip = view().app_class(tooltip_card_class()).child(
-            text(move || {
-                let lang = lang_sig.get();
-                hover
-                    .get()
-                    .and_then(|idx| hover_pts.get(idx as usize).cloned())
-                    .map(|p| {
-                        let cpu = if p.has_data {
-                            format!("{:.1}%", p.cpu)
-                        } else {
-                            "--".to_string()
-                        };
-                        let mem = if p.has_data {
-                            format!("{:.1}%", p.mem)
-                        } else {
-                            "--".to_string()
-                        };
-                        format!(
-                            "{}  {} {cpu}  {} {mem}",
-                            format_ts_full(p.ts),
-                            t(lang, "chart.cpu"),
-                            t(lang, "chart.mem")
-                        )
-                    })
-                    .unwrap_or_default()
-            })
-            .text_size(px(theme::CAPTION_SIZE))
-            .text_color(move || nsh_base::theme().popover_foreground),
-        );
+        let hover_pts_line = Rc::clone(&hover_pts);
+        let hover_tooltip = view()
+            .app_class(tooltip_card_class())
+            .flex_col()
+            .child(
+                text(move || {
+                    hover
+                        .get()
+                        .and_then(|idx| hover_pts.get(idx as usize).cloned())
+                        .map(|p| format_ts_full(p.ts))
+                        .unwrap_or_default()
+                })
+                .text_size(px(theme::CAPTION_SIZE))
+                .text_color(move || nsh_base::theme().popover_foreground),
+            )
+            .child(
+                text(move || {
+                    let lang = lang_sig.get();
+                    hover
+                        .get()
+                        .and_then(|idx| hover_pts_line.get(idx as usize).cloned())
+                        .map(|p| {
+                            let cpu = if p.has_data {
+                                format!("{:.1}%", p.cpu)
+                            } else {
+                                "--".to_string()
+                            };
+                            let mem = if p.has_data {
+                                format!("{:.1}%", p.mem)
+                            } else {
+                                "--".to_string()
+                            };
+                            format!(
+                                "{} {cpu}  {} {mem}",
+                                t(lang, "chart.cpu"),
+                                t(lang, "chart.mem")
+                            )
+                        })
+                        .unwrap_or_default()
+                })
+                .text_size(px(theme::CAPTION_SIZE))
+                .text_color(move || nsh_base::theme().popover_foreground),
+            );
 
         let mut plot_el = plot()
             .data(all_rows)
