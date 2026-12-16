@@ -7,7 +7,6 @@ use nsh_core::prelude::*;
 #[cfg(any(windows, target_os = "macos"))]
 use std::time::Duration;
 
-// Enables per-monitor DPI awareness for the process (Windows).
 #[cfg(windows)]
 pub fn set_per_monitor_dpi_aware() {
     use windows::Win32::UI::HiDpi::{
@@ -22,7 +21,6 @@ pub fn set_per_monitor_dpi_aware() {
 #[cfg(not(windows))]
 pub fn set_per_monitor_dpi_aware() {}
 
-// Whether the taskbar is on the left or right edge (Windows).
 #[cfg(windows)]
 pub fn taskbar_is_vertical() -> bool {
     use windows::Win32::UI::Shell::{
@@ -61,7 +59,6 @@ pub fn taskbar_is_vertical() -> bool {
     false
 }
 
-// Whether the Windows 11 centered taskbar makes the anchor choice available.
 #[cfg(windows)]
 pub fn layout_available() -> bool {
     sysvitals_support::taskbar_al() == Some(1)
@@ -72,8 +69,6 @@ pub fn layout_available() -> bool {
     false
 }
 
-// Releases the process working set after the resident history host has been
-// windowless for a moment (Windows).
 #[cfg(windows)]
 pub fn trim_working_set() {
     use windows::Win32::System::Threading::{GetCurrentProcess, SetProcessWorkingSetSize};
@@ -83,9 +78,7 @@ pub fn trim_working_set() {
     }
 }
 
-// The History popup's own top-level window in this process (title starts
-// with "SysVitals "), found before NSH's presenting window, which can still
-// name the hidden host right after the popup opens.
+// The popup's own top-level window; NSH's presenting window can still name the hidden host right after it opens.
 #[cfg(windows)]
 fn history_window() -> Option<isize> {
     use windows::core::BOOL;
@@ -128,15 +121,11 @@ fn history_window() -> Option<isize> {
     (search.found != 0).then_some(search.found)
 }
 
-// The History popup's top-level window, from a main-thread task while the
-// window exists (NSH opens it on a later frame than `open_window` returns).
 #[cfg(windows)]
 pub fn history_hwnd() -> Option<isize> {
     history_window()
 }
 
-// The Settings window's own top-level window in this process: the only
-// visible NSH window whose caption icon has not been removed yet.
 #[cfg(windows)]
 fn settings_window() -> Option<isize> {
     use windows::core::BOOL;
@@ -184,27 +173,23 @@ fn settings_window() -> Option<isize> {
     (search.found != 0).then_some(search.found)
 }
 
-// Removes the caption icon from the Settings window: the NSH runner's window
-// class carries the app icon, while the system Settings window shows none.
+// WS_EX_DLGMODALFRAME blanks the caption icon; the class icon still feeds taskbar and Alt+Tab.
 #[cfg(windows)]
 pub fn hide_settings_caption_icon() -> bool {
     use windows::Win32::Foundation::HWND;
     use windows::Win32::UI::WindowsAndMessaging::{
-        GetWindowLongPtrW, SetClassLongPtrW, SetWindowLongPtrW, SetWindowPos, GCLP_HICON,
-        GCLP_HICONSM, GWL_EXSTYLE, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
-        SWP_NOZORDER, WS_EX_DLGMODALFRAME,
+        GetWindowLongPtrW, SetWindowLongPtrW, SetWindowPos, GWL_EXSTYLE, SWP_FRAMECHANGED,
+        SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, WS_EX_DLGMODALFRAME,
     };
     let Some(raw) = settings_window() else {
         return false;
     };
     let hwnd = HWND(raw as *mut core::ffi::c_void);
     // SAFETY: `hwnd` is a live window of this process; only its frame style
-    // and class icons change.
+    // changes.
     unsafe {
         let style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
         let _ = SetWindowLongPtrW(hwnd, GWL_EXSTYLE, style | WS_EX_DLGMODALFRAME.0 as isize);
-        let _ = SetClassLongPtrW(hwnd, GCLP_HICON, 0);
-        let _ = SetClassLongPtrW(hwnd, GCLP_HICONSM, 0);
         let _ = SetWindowPos(
             hwnd,
             None,
@@ -218,8 +203,7 @@ pub fn hide_settings_caption_icon() -> bool {
     true
 }
 
-// Rounds a borderless panel's corners; DWM leaves frameless windows square
-// unless non-client rendering is enabled and rounding is requested.
+// DWM leaves frameless windows square unless non-client rendering and rounding are requested.
 #[cfg(windows)]
 pub fn round_window(raw: isize) {
     use windows::Win32::Foundation::HWND;
@@ -227,9 +211,7 @@ pub fn round_window(raw: isize) {
         DwmSetWindowAttribute, DWMWA_NCRENDERING_POLICY, DWMWA_WINDOW_CORNER_PREFERENCE,
     };
     let hwnd = HWND(raw as *mut core::ffi::c_void);
-    // DWMNCRP_ENABLED
     let enabled: i32 = 1;
-    // DWMWCP_ROUND
     let round: i32 = 2;
     // SAFETY: i32-sized attributes on a live window handle.
     unsafe {
@@ -248,9 +230,7 @@ pub fn round_window(raw: isize) {
     }
 }
 
-// Windows denies `SetForegroundWindow` to a long-lived host that did not
-// receive the last input, so borrow the foreground thread's input state while
-// bringing the popup forward.
+// Windows denies SetForegroundWindow to a long-lived host; borrow the foreground thread's input state.
 #[cfg(windows)]
 pub fn take_window_foreground(raw: isize) -> bool {
     use windows::Win32::Foundation::HWND;
@@ -280,8 +260,7 @@ pub fn take_window_foreground(raw: isize) -> bool {
     }
 }
 
-// Whether `raw` is the system foreground window (Windows); close rules compare
-// against this rather than thread-local activation state.
+// Close rules compare against the real system foreground, not thread-local activation state.
 #[cfg(windows)]
 pub fn window_has_foreground(raw: isize) -> bool {
     use windows::Win32::Foundation::HWND;
@@ -291,7 +270,6 @@ pub fn window_has_foreground(raw: isize) -> bool {
     unsafe { GetForegroundWindow() == hwnd }
 }
 
-// The system foreground window, for close diagnostics.
 #[cfg(windows)]
 pub fn foreground_window_description() -> String {
     use windows::Win32::UI::WindowsAndMessaging::{
@@ -318,8 +296,7 @@ pub fn foreground_window_description() -> String {
     }
 }
 
-// Watches the indicator process that launched this panel and exits when it
-// is gone, so a hard-killed indicator never leaves an orphan panel behind.
+// Exits when the launching indicator is gone, so a hard-killed indicator leaves no orphan panel.
 pub fn watch_parent(label: &'static str) {
     let Some(pid) = sysvitals_support::parent_pid_arg() else {
         return;
@@ -376,8 +353,6 @@ pub fn watch_parent(label: &'static str) {
     let _ = (pid, label);
 }
 
-// Brings the Settings window's process into the Dock on macOS (Regular
-// activation policy); History keeps the accessory policy from `nsh.json`.
 pub async fn activate_regular_policy() {
     #[cfg(target_os = "macos")]
     {
