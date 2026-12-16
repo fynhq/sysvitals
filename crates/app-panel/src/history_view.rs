@@ -25,6 +25,8 @@ use crate::icons;
 use crate::theme::{self, fg, text_secondary as dim, text_tertiary as faint, CONTROL_RADIUS};
 use crate::widget::{choice, divider, layout_direction, segmented_track, FocusRing};
 
+const POPUP_RADIUS: f32 = 12.0;
+
 fn open_store_for_read(path: &std::path::Path) -> Result<Store, String> {
     let has_db = path
         .metadata()
@@ -858,12 +860,21 @@ pub(crate) fn history_view(lang: Signal<Language>) -> impl IntoElement {
     let body_inner = Rc::clone(&inner);
     let body = dynamic(move || history_body(Rc::clone(&body_inner), hover));
 
+    let mut popup_backdrop = MacOsBackdrop::default();
+    popup_backdrop.blending = MacOsBackdropBlending::BehindWindow;
+    popup_backdrop.state = MacOsBackdropState::Active;
+
     view()
         .size_full()
         .flex_col()
         .direction(move || layout_direction(lang_sig.get()))
         .p(px(16.0))
         .gap(px(8.0))
+        .when(theme::IS_MACOS, |v| {
+            v.rounded(px(POPUP_RADIUS))
+                .overflow_hidden()
+                .macos_backdrop(Some(popup_backdrop))
+        })
         .bg(move || {
             if theme::material_available() {
                 AdaptiveColor::TRANSPARENT

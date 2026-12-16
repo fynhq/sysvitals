@@ -259,23 +259,28 @@ fn open_history_window(
     let mut attrs = WindowAttributes::default();
     attrs.close_on_escape = Some(true);
     attrs.close_on_blur = Some(true);
-    attrs.backdrop = if theme::material_available() {
+    if theme::IS_MACOS {
+        // The popup draws its own rounded backdrop on the root view; the window
+        // stays clear so the corners outside it are transparent.
+        attrs.backdrop = Some(Backdrop::None);
+        attrs.transparent = Some(true);
+    } else if theme::material_available() {
         // Windows draws Popover as Acrylic, which reads gray next to Mica; use Mica for the popup there too.
         #[cfg(windows)]
         {
-            Some(Backdrop::Window)
+            attrs.backdrop = Some(Backdrop::Window);
         }
         #[cfg(not(windows))]
         {
-            Some(if anchored {
+            attrs.backdrop = Some(if anchored {
                 Backdrop::Popover
             } else {
                 Backdrop::Window
-            })
+            });
         }
     } else {
-        None
-    };
+        attrs.backdrop = Some(Backdrop::None);
+    }
 
     let gen = next_gen();
     let title_lang = host.lang;
@@ -331,7 +336,11 @@ fn open_history_window(
     #[cfg(windows)]
     spawn_history_activation(opened.clone());
     #[cfg(not(windows))]
-    let _ = &opened;
+    {
+        // closeOnBlur only fires after a key window resigns, and an accessory app's
+        // freshly shown popup is not made key reliably without an explicit focus.
+        opened.focus();
+    }
     Some(opened)
 }
 
