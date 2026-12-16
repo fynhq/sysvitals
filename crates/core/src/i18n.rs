@@ -143,6 +143,18 @@ mod tests {
     }
 
     #[test]
+    fn settings_title_leads_with_the_app_name_in_every_locale() {
+        for lang in Language::ALL {
+            let title = t(lang, "settings.title");
+            assert!(
+                title.starts_with("SysVitals "),
+                "{} title: {title}",
+                lang.label()
+            );
+        }
+    }
+
+    #[test]
     fn chart_empty_state_localized() {
         assert_eq!(t(Language::En, "chart.no_data"), "No data in this range");
         assert_eq!(t(Language::Zh, "chart.no_data"), "该时间范围内暂无数据");
