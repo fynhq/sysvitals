@@ -49,7 +49,6 @@ struct HistorySlot {
     gen: u64,
 }
 
-// Root-owned state shared by every window the host opens.
 struct Host {
     lang: Signal<Language>,
     slot: Rc<RefCell<Option<HistorySlot>>>,
@@ -77,8 +76,6 @@ fn load_lang_for_open() -> Language {
     }
 }
 
-// Starts the history mode: request loop plus the initial window (unless
-// prewarmed on Windows).
 pub(crate) fn start() {
     install_panic_hook();
     crate::mark_started();
@@ -131,8 +128,6 @@ pub(crate) fn start() {
         QuitMode::LastWindowClosed
     });
 
-    // The first window opens after the root has rendered. A prewarmed
-    // resident host stays windowless until a panel request arrives.
     let host_open = Rc::clone(&host);
     spawn(async move {
         log_event(
@@ -166,8 +161,6 @@ pub(crate) fn start() {
 
     start_request_loop(Rc::clone(&host));
 
-    // Resident host: trim the working set after 2 s without a window. NSH
-    // renders on demand (no persistent GPU/VSync device to release).
     #[cfg(windows)]
     if resident {
         let host_idle = Rc::clone(&host);
@@ -197,7 +190,6 @@ pub(crate) fn start() {
         });
     }
 
-    // Clear the ready marker when a one-shot host exits.
     let ready_quit = if resident { None } else { ready_file };
     on_app_quit(move || {
         if let Some(path) = &ready_quit {
@@ -258,9 +250,6 @@ fn start_request_loop(host: Rc<Host>) {
                         existing.r.focus();
                     }
                     target => {
-                        // Open on another display: open the replacement first so
-                        // a one-shot host never runs out of windows, then close
-                        // the old popup.
                         log_event(
                             "INFO",
                             &format!(
@@ -299,7 +288,6 @@ fn open_history_window(
     placement: Placement,
     request_started: Instant,
 ) -> Option<WindowRef> {
-    // Reload the language before painting the title (config is the source).
     let lang_now = load_lang_for_open();
     if host.lang.get_untracked() != lang_now {
         host.lang.set(lang_now);
@@ -384,11 +372,7 @@ fn open_history_window(
     Some(opened)
 }
 
-// A resident Windows host does not get the system foreground from
-// `SetForegroundWindow` alone: borrow the foreground thread's input state
-// from the window's own UI thread, poll until the popup really is the
-// foreground window, then close it when the system foreground leaves for
-// more than 100 ms (Windows may not deliver the deactivation edge).
+// A resident host must borrow foreground input state and watch the real system foreground.
 #[cfg(windows)]
 fn spawn_history_activation(win: WindowRef) {
     use crate::platform;
@@ -399,9 +383,7 @@ fn spawn_history_activation(win: WindowRef) {
         let deadline = Instant::now() + Duration::from_secs(4);
         let mut polls = 0u32;
         let mut took_foreground = false;
-        // NSH creates the window element on a later frame: `win.state()` is
-        // still None right after `open_window` returns, so wait for the window
-        // to appear instead of leaving as if it had closed.
+        // NSH creates the window on a later frame: win.state() is None right after open_window returns.
         let mut seen_open = false;
         while Instant::now() < deadline {
             polls += 1;

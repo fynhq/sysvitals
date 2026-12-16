@@ -50,8 +50,6 @@ impl Language {
         }
     }
 
-    // Maps a system locale tag ("zh-Hans-CN", "pt_BR") to a UI language.
-    // Unsupported languages, including Arabic for now, fall back to English.
     pub(crate) fn from_locale(tag: &str) -> Language {
         let primary = tag
             .split(['-', '_'])
@@ -71,7 +69,6 @@ impl Language {
         }
     }
 
-    // First-run default: the supported system UI language, else English.
     pub(crate) fn from_system() -> Language {
         sys_locale::get_locale()
             .map(|tag| Language::from_locale(&tag))

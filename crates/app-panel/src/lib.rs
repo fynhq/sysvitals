@@ -25,7 +25,6 @@ pub(crate) fn mark_started() {
     let _ = START.set(Instant::now());
 }
 
-// Milliseconds since the process started (`history.rs` measures from here).
 pub(crate) fn elapsed_ms() -> u128 {
     START
         .get()
@@ -35,14 +34,11 @@ pub(crate) fn elapsed_ms() -> u128 {
         .as_millis()
 }
 
-// The app's UI set.
 #[native_module("sysvitals/panel")]
 fn native(registry: &mut Registry) {
     registry.register::<App>();
 }
 
-// The application root: dispatches on `--settings` / `--history` and keeps
-// the app host alive without a visible window of its own.
 #[component]
 pub fn App() -> impl IntoElement {
     sweep_panel_temp_files();
@@ -59,7 +55,6 @@ pub fn App() -> impl IntoElement {
             std::process::exit(2);
         }
     }
-    // The app host is invisible; each mode opens its own windows. Keeping this
-    // scene closed stops the root from rendering an implicit main window.
+    // Keep the host scene closed so the root renders no implicit window.
     app_window().id("host").open(false).content(view)
 }

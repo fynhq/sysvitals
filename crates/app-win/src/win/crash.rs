@@ -2,7 +2,6 @@
 
 use super::*;
 
-// Panic hook + Win32 unhandled-exception filter both log the crash reason for silent-death diagnosis.
 pub(crate) fn install_crash_hooks() {
     sysvitals_support::install_panic_hook();
     unsafe {

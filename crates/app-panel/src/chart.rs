@@ -24,8 +24,6 @@ pub(crate) enum AxisAlign {
     Right,
 }
 
-// Alignment the axis gives a label: the first pins to the plot edge, the last
-// to its right edge, the rest are centred.
 pub(crate) fn axis_label_align(index: usize, count: usize) -> AxisAlign {
     if index == 0 {
         AxisAlign::Left
@@ -36,7 +34,6 @@ pub(crate) fn axis_label_align(index: usize, count: usize) -> AxisAlign {
     }
 }
 
-// The horizontal span a label covers when drawn at `anchor`.
 pub(crate) fn axis_label_box(anchor: f32, width: f32, align: AxisAlign) -> (f32, f32) {
     match align {
         AxisAlign::Right => (anchor - width, anchor),
@@ -45,8 +42,6 @@ pub(crate) fn axis_label_box(anchor: f32, width: f32, align: AxisAlign) -> (f32,
     }
 }
 
-// Keeps the labels that fit side by side: one is dropped when its box would
-// come closer than `gap` to the previously kept box.
 pub(crate) fn fit_axis_labels(anchors: &[f32], widths: &[f32], gap: f32) -> Vec<bool> {
     debug_assert_eq!(anchors.len(), widths.len(), "one width per label");
     let mut kept = Vec::with_capacity(anchors.len());
