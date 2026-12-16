@@ -7,7 +7,7 @@ The list covers the components used by the Windows and macOS binaries
 (268 packages in the union of all four shipped targets).
 A package may be present on only some platforms or architectures.
 
-Generated from Cargo.lock. Dependency-set fingerprint: 5e4c1ed9977b18a2848f5911b91465fa1519ccb26662b4f19884428bb04a6db4.
+Generated from Cargo.lock. Dependency-set fingerprint: 804ca8a2ba996f3072d122f6be174f25e7943556b1b8d8095bb3cb177b48bd3e.
 
 License expressions are shown as declared by the upstream package (usually
 SPDX syntax). Where a component is offered under several licenses, SysVitals
@@ -141,11 +141,11 @@ authoritative.
 | new_debug_unreachable | 1.0.6 | MIT | https://github.com/mbrubeck/rust-debug-unreachable |
 | nohash-hasher | 0.2.0 | Apache-2.0 OR MIT | https://github.com/paritytech/nohash-hasher |
 | normpath | 1.5.2 | MIT OR Apache-2.0 | https://github.com/dylni/normpath |
-| nsh-base | 0.9.0 | Apache-2.0 | https://github.com/longbridge/nsh |
-| nsh-core | 0.9.0 | Apache-2.0 | https://github.com/longbridge/nsh |
-| nsh-engine | 0.9.0 | Apache-2.0 | https://github.com/longbridge/nsh |
-| nsh-macros | 0.9.0 | Apache-2.0 | https://github.com/longbridge/nsh |
-| nsh-platform-windows | 0.9.0 | Apache-2.0 | https://github.com/longbridge/nsh |
+| nsh-base | 0.10.0 | Apache-2.0 | https://github.com/longbridge/nsh |
+| nsh-core | 0.10.0 | Apache-2.0 | https://github.com/longbridge/nsh |
+| nsh-engine | 0.10.0 | Apache-2.0 | https://github.com/longbridge/nsh |
+| nsh-macros | 0.10.0 | Apache-2.0 | https://github.com/longbridge/nsh |
+| nsh-platform-windows | 0.10.0 | Apache-2.0 | https://github.com/longbridge/nsh |
 | ntapi | 0.4.3 | Apache-2.0 OR MIT | https://github.com/MSxDOS/ntapi |
 | num-traits | 0.2.19 | MIT OR Apache-2.0 | https://github.com/rust-num/num-traits |
 | objc2 | 0.6.5 | MIT | https://github.com/madsmtm/objc2 |
@@ -7751,7 +7751,7 @@ https://github.com/nvzqz/fruity/blob/320efcf715c2c5fbd2f3084f671f2be2e03a6f2b/LI
 
 ### longbridge__nsh / LICENSE-APACHE
 
-Used by: nsh-base 0.9.0, nsh-core 0.9.0, nsh-engine 0.9.0, nsh-macros 0.9.0, nsh-platform-windows 0.9.0
+Used by: nsh-base 0.10.0, nsh-core 0.10.0, nsh-engine 0.10.0, nsh-macros 0.10.0, nsh-platform-windows 0.10.0
 
 <pre>
 Copyright 2026 Longbridge <https://longbridge.com>
