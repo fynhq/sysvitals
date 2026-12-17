@@ -2,8 +2,7 @@
 
 use nsh_base::button;
 use nsh_core::prelude::*;
-use nsh_core::Checked;
-use nsh_core::GlassEffect;
+use nsh_core::{Checked, GlassEffect, TransformOrigin};
 
 use sysvitals_core::Language;
 
@@ -560,7 +559,10 @@ where
                     } else {
                         nsh_base::theme().foreground
                     }
-                }),
+                })
+                .transition_colors()
+                .duration(150.0)
+                .ease_out(),
         )
 }
 
@@ -655,48 +657,64 @@ where
                 .hover(move |s| s.bg(hover_bg).border_color(hover_border))
                 .active(move |s| s.bg(active_bg).border_color(active_border)),
         )
-        .child(icon().text_color(move || {
-            if sel_icon() {
-                nsh_base::theme().primary_foreground
-            } else {
-                nsh_base::theme().foreground
-            }
-        }))
+        .child(
+            icon()
+                .text_color(move || {
+                    if sel_icon() {
+                        nsh_base::theme().primary_foreground
+                    } else {
+                        nsh_base::theme().foreground
+                    }
+                })
+                .transition_colors()
+                .duration(150.0)
+                .ease_out(),
+        )
 }
 
-fn knob_margin(checked: bool, disabled: bool, hovered: bool, pressed: bool, mac: bool) -> f32 {
+// Visual knob box inside the track: `(left, width, height)` in points.
+fn knob_box(
+    checked: bool,
+    disabled: bool,
+    hovered: bool,
+    pressed: bool,
+    mac: bool,
+) -> (f32, f32, f32) {
     if mac {
-        return if pressed {
-            if checked {
-                15.0
-            } else {
-                1.0
-            }
-        } else if checked {
-            17.0
+        if pressed && !disabled {
+            (if checked { 15.0 } else { 1.0 }, 20.0, 18.0)
         } else {
-            1.0
-        };
-    }
-    if disabled {
-        return if checked { 23.0 } else { 3.0 };
-    }
-    if pressed {
-        if checked {
-            19.0
-        } else {
-            2.0
+            (if checked { 17.0 } else { 1.0 }, 18.0, 18.0)
         }
+    } else if disabled {
+        (if checked { 23.0 } else { 3.0 }, 12.0, 12.0)
+    } else if pressed {
+        (if checked { 19.0 } else { 2.0 }, 17.0, 14.0)
     } else if hovered {
-        if checked {
-            21.0
-        } else {
-            3.0
-        }
-    } else if checked {
-        23.0
+        (if checked { 21.0 } else { 3.0 }, 14.0, 14.0)
     } else {
-        3.0
+        (if checked { 23.0 } else { 3.0 }, 12.0, 12.0)
+    }
+}
+
+// Knob offset and scale from its resting layout box, so state changes animate through transitions instead of jumping between layout values.
+fn knob_transform(
+    checked: bool,
+    disabled: bool,
+    hovered: bool,
+    pressed: bool,
+    mac: bool,
+) -> (f32, f32, f32) {
+    let (left, width, height) = knob_box(checked, disabled, hovered, pressed, mac);
+    let (base_left, base_width, base_height) = knob_box(false, false, false, false, mac);
+    (left - base_left, width / base_width, height / base_height)
+}
+
+fn knob_origin() -> TransformOrigin {
+    TransformOrigin {
+        x: px(0.0).into(),
+        y: DefiniteLength::Fraction(percentage(0.5)),
+        z: Points::ZERO,
     }
 }
 
@@ -709,10 +727,6 @@ where
     let glass = mac && theme::glass_available();
     let track_w = if mac { 38.0 } else { 40.0 };
     let track_h = if mac { 22.0 } else { 20.0 };
-    let knob_rest = if mac { 18.0 } else { 12.0 };
-    let knob_hover = if mac { 18.0 } else { 14.0 };
-    let knob_press_w = if mac { 20.0 } else { 17.0 };
-    let knob_press_h = if mac { 18.0 } else { 14.0 };
     let base_bg = {
         let checked = checked.clone();
         let disabled = disabled.clone();
@@ -836,34 +850,57 @@ where
             }
         }
     };
-    let base_ml = {
+    let (base_left, base_w, base_h) = knob_box(false, false, false, false, mac);
+    let knob_fx = {
         let checked = checked.clone();
         let disabled = disabled.clone();
-        move || px(knob_margin(checked(), disabled(), false, false, mac))
+        move |hovered: bool, pressed: bool| {
+            knob_transform(checked(), disabled(), hovered, pressed, mac)
+        }
     };
-    let hover_size = {
-        let disabled = disabled.clone();
-        move || px(if disabled() { knob_rest } else { knob_hover })
+    let idle_tx = {
+        let fx = knob_fx.clone();
+        move || px(fx(false, false).0)
     };
-    let hover_ml = {
-        let checked = checked.clone();
-        let disabled = disabled.clone();
-        move || px(knob_margin(checked(), disabled(), true, false, mac))
+    let idle_sx = {
+        let fx = knob_fx.clone();
+        move || fx(false, false).1
     };
-    let active_size = {
-        let disabled = disabled.clone();
-        move || px(if disabled() { knob_rest } else { knob_press_w })
+    let idle_sy = {
+        let fx = knob_fx.clone();
+        move || fx(false, false).2
     };
-    let active_ml = {
-        let checked = checked.clone();
-        let disabled = disabled.clone();
-        move || px(knob_margin(checked(), disabled(), false, true, mac))
+    let hover_tx = {
+        let fx = knob_fx.clone();
+        move || px(fx(true, false).0)
+    };
+    let hover_sx = {
+        let fx = knob_fx.clone();
+        move || fx(true, false).1
+    };
+    let hover_sy = {
+        let fx = knob_fx.clone();
+        move || fx(true, false).2
+    };
+    let active_tx = {
+        let fx = knob_fx.clone();
+        move || px(fx(false, true).0)
+    };
+    let active_sx = {
+        let fx = knob_fx.clone();
+        move || fx(false, true).1
+    };
+    let active_sy = {
+        let fx = knob_fx.clone();
+        move || fx(false, true).2
     };
     view()
         .group()
         .w(px(track_w))
         .h(px(track_h))
         .flex_row()
+        // Knob offsets are physical; keep the track LTR so RTL pages lay it out the same.
+        .direction(LayoutDirection::Ltr)
         .items_center()
         .rounded(px(track_h / 2.0))
         .border_1()
@@ -877,16 +914,104 @@ where
         .when(glass, |v| v.glass_effect(GlassEffect::Regular))
         .child(
             view()
-                .w(px(knob_rest))
-                .h(px(knob_rest))
+                .w(px(base_w))
+                .h(px(base_h))
+                .ml(px(base_left))
                 .rounded_full()
                 .flex_shrink_0()
                 .bg(thumb_bg)
-                .transition_colors()
-                .duration(150.0)
+                .transform_origin(knob_origin())
+                .translate_x(idle_tx)
+                .scale_x(idle_sx)
+                .scale_y(idle_sy)
+                .transition()
+                .duration(180.0)
                 .ease_out()
-                .style_with(move |s| s.ml(base_ml()))
-                .group_hover(move |s| s.w(hover_size.clone()).h(hover_size).ml(hover_ml))
-                .group_active(move |s| s.w(active_size.clone()).h(px(knob_press_h)).ml(active_ml)),
+                .group_hover(move |s| {
+                    s.translate_x(hover_tx.clone())
+                        .scale_x(hover_sx.clone())
+                        .scale_y(hover_sy.clone())
+                })
+                .group_active(move |s| {
+                    s.translate_x(active_tx.clone())
+                        .scale_x(active_sx.clone())
+                        .scale_y(active_sy.clone())
+                }),
         )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{knob_box, knob_transform};
+
+    fn close(a: (f32, f32, f32), b: (f32, f32, f32)) -> bool {
+        (a.0 - b.0).abs() < 1e-4 && (a.1 - b.1).abs() < 1e-4 && (a.2 - b.2).abs() < 1e-4
+    }
+
+    fn visual_box(transform: (f32, f32, f32), base: (f32, f32, f32)) -> (f32, f32, f32) {
+        (
+            base.0 + transform.0,
+            base.1 * transform.1,
+            base.2 * transform.2,
+        )
+    }
+
+    #[test]
+    fn windows_knob_transform_reproduces_the_layout_box() {
+        let base = knob_box(false, false, false, false, false);
+        assert_eq!(base, (3.0, 12.0, 12.0));
+        let cases = [
+            ((false, false, false), (3.0, 12.0, 12.0)),
+            ((false, false, true), (3.0, 14.0, 14.0)),
+            ((false, true, false), (2.0, 17.0, 14.0)),
+            ((true, false, false), (23.0, 12.0, 12.0)),
+            ((true, false, true), (21.0, 14.0, 14.0)),
+            ((true, true, false), (19.0, 17.0, 14.0)),
+        ];
+        for ((checked, hovered, pressed), expected) in cases {
+            let transform = knob_transform(checked, false, hovered, pressed, false);
+            assert!(
+                close(visual_box(transform, base), expected),
+                "checked={checked} hovered={hovered} pressed={pressed}"
+            );
+        }
+    }
+
+    #[test]
+    fn macos_knob_transform_reproduces_the_layout_box() {
+        let base = knob_box(false, false, false, false, true);
+        assert_eq!(base, (1.0, 18.0, 18.0));
+        let cases = [
+            ((false, false, false), (1.0, 18.0, 18.0)),
+            ((false, false, true), (1.0, 20.0, 18.0)),
+            ((true, false, false), (17.0, 18.0, 18.0)),
+            ((true, false, true), (15.0, 20.0, 18.0)),
+        ];
+        for ((checked, hovered, pressed), expected) in cases {
+            let transform = knob_transform(checked, false, hovered, pressed, true);
+            assert!(
+                close(visual_box(transform, base), expected),
+                "checked={checked} hovered={hovered} pressed={pressed}"
+            );
+        }
+        let hover = knob_transform(true, false, true, false, true);
+        assert_eq!(hover, knob_transform(true, false, false, false, true));
+    }
+
+    #[test]
+    fn disabled_knob_keeps_its_rest_box() {
+        for checked in [false, true] {
+            let rest = knob_transform(checked, true, false, false, false);
+            let idle = knob_transform(checked, false, false, false, false);
+            assert!(close(rest, idle));
+            assert!(close(
+                knob_transform(checked, true, true, false, false),
+                rest
+            ));
+            assert!(close(
+                knob_transform(checked, true, false, true, false),
+                rest
+            ));
+        }
+    }
 }

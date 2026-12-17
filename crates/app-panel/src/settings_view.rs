@@ -2,7 +2,9 @@
 
 use std::rc::Rc;
 
-use nsh_base::{button, input, select, title_bar, SelectEntry, SelectItem, SelectValue};
+use nsh_base::{
+    button, input, select, title_bar, SelectEntry, SelectEvent, SelectItem, SelectValue,
+};
 use nsh_core::prelude::*;
 use nsh_core::GlassEffect;
 #[cfg(windows)]
@@ -68,8 +70,33 @@ fn section(
         .child(cards)
 }
 
-fn select_trigger(label: impl IntoReactive<SharedString>) -> impl IntoElement {
+fn select_trigger(label: impl IntoReactive<SharedString>, open: Signal<bool>) -> impl IntoElement {
     let glass = theme::glass_available();
+    let open_bg = move || {
+        if glass {
+            theme::glass_button_active()
+        } else {
+            theme::control_fill_tertiary()
+        }
+    };
+    let base_bg = move || {
+        if open.get() {
+            open_bg()
+        } else if glass {
+            theme::glass_button_bg()
+        } else {
+            theme::control_fill_default()
+        }
+    };
+    let hover_bg = move || {
+        if open.get() {
+            open_bg()
+        } else if glass {
+            theme::glass_button_hover()
+        } else {
+            theme::control_fill_secondary()
+        }
+    };
     FocusRing::new()
         .apply(
             view()
@@ -81,30 +108,14 @@ fn select_trigger(label: impl IntoReactive<SharedString>) -> impl IntoElement {
                 .justify_between()
                 .gap(px(8.0))
                 .rounded(px(CONTROL_RADIUS))
-                .bg(if glass {
-                    theme::glass_button_bg()
-                } else {
-                    theme::control_fill_default()
-                })
+                .bg(base_bg)
                 .border_1()
                 .border_color(theme::control_stroke_default())
                 .transition_colors()
                 .duration(150.0)
                 .ease_out()
-                .hover(move |s| {
-                    s.bg(if glass {
-                        theme::glass_button_hover()
-                    } else {
-                        theme::control_fill_secondary()
-                    })
-                })
-                .active(move |s| {
-                    s.bg(if glass {
-                        theme::glass_button_active()
-                    } else {
-                        theme::control_fill_tertiary()
-                    })
-                })
+                .hover(move |s| s.bg(hover_bg))
+                .active(move |s| s.bg(open_bg))
                 .when(glass, |v| {
                     v.glass_effect(GlassEffect::Regular.interactive())
                 }),
@@ -129,17 +140,29 @@ fn select_trigger(label: impl IntoReactive<SharedString>) -> impl IntoElement {
 
 fn select_popup_class() -> &'static str {
     if theme::IS_MACOS {
-        "rounded-[10px] border border-border bg-popover p-1 shadow-lg"
+        "rounded-[10px] border border-border bg-popover p-1 shadow-lg transition-[opacity,transform] duration-150 ease-out"
     } else {
-        "rounded-[8px] border border-border bg-popover p-1 shadow-lg"
+        "rounded-[8px] border border-border bg-popover p-1 shadow-lg transition-[opacity,transform] duration-150 ease-out"
     }
+}
+
+fn select_popup_starting_class() -> &'static str {
+    if theme::IS_MACOS {
+        "opacity-0"
+    } else {
+        "opacity-0 -translate-y-1"
+    }
+}
+
+fn select_popup_ending_class() -> &'static str {
+    "opacity-0 duration-100"
 }
 
 fn select_item_class() -> &'static str {
     if theme::IS_MACOS {
         "flex items-center min-h-[26px] px-[10px] py-1 rounded-[5px] focus:bg-accent"
     } else {
-        "flex items-center min-h-[32px] px-3 py-1.5 rounded-[4px] focus:bg-accent"
+        "flex items-center min-h-[32px] px-3 py-1.5 rounded-[4px] focus:bg-accent transition-colors duration-100 ease-out"
     }
 }
 
@@ -356,6 +379,7 @@ pub(crate) fn settings_view(core: &Rc<Core>) -> impl IntoElement {
         }
     });
 
+    let lang_open = signal(false);
     let lang_select_core = Rc::clone(&core);
     let lang_select = select()
         .items(lang_items)
@@ -373,11 +397,21 @@ pub(crate) fn settings_view(core: &Rc<Core>) -> impl IntoElement {
                 log_event("INFO", &format!("settings: language set to {:?}", lang));
             }
         })
+        .on_open_change(move |event: &SelectEvent| {
+            if let SelectEvent::OpenChange(open, _) = event {
+                lang_open.set(*open);
+            }
+        })
         .accessibility_label(move || SharedString::from(t(form.lang.get(), "settings.language")))
         .popup_class(select_popup_class())
+        .popup_starting_class(select_popup_starting_class())
+        .popup_ending_class(select_popup_ending_class())
         .item_class(select_item_class())
         .render_item(select_item_renderer(form.lang))
-        .trigger(select_trigger(move || form.lang.get().label().to_string()));
+        .trigger(select_trigger(
+            move || form.lang.get().label().to_string(),
+            lang_open,
+        ));
 
     let mut interval_row = segmented_track().flex_wrap();
     for (i, interval_ms) in ALLOWED_INTERVAL_MS.iter().enumerate() {
@@ -511,6 +545,8 @@ pub(crate) fn settings_view(core: &Rc<Core>) -> impl IntoElement {
     let layout_section = {
         let core_anchor = Rc::clone(&core);
         let core_margin = Rc::clone(&core);
+        let anchor_open = signal(false);
+        let margin_open = signal(false);
         dynamic(move || {
             let vertical = form.vertical_taskbar.get();
             let available = form.layout_available.get();
@@ -559,23 +595,33 @@ pub(crate) fn settings_view(core: &Rc<Core>) -> impl IntoElement {
                                 }
                             }
                         })
+                        .on_open_change(move |event: &SelectEvent| {
+                            if let SelectEvent::OpenChange(open, _) = event {
+                                anchor_open.set(*open);
+                            }
+                        })
                         .accessibility_label(move || {
                             SharedString::from(t(form.lang.get(), "settings.anchor"))
                         })
                         .popup_class(select_popup_class())
+                        .popup_starting_class(select_popup_starting_class())
+                        .popup_ending_class(select_popup_ending_class())
                         .item_class(select_item_class())
                         .render_item(select_item_renderer(form.lang))
-                        .trigger(select_trigger(move || {
-                            t(
-                                form.lang.get(),
-                                if form.anchor_idx.get() == 1 {
-                                    "anchor.left"
-                                } else {
-                                    "anchor.right"
-                                },
-                            )
-                            .to_string()
-                        }));
+                        .trigger(select_trigger(
+                            move || {
+                                t(
+                                    form.lang.get(),
+                                    if form.anchor_idx.get() == 1 {
+                                        "anchor.left"
+                                    } else {
+                                        "anchor.right"
+                                    },
+                                )
+                                .to_string()
+                            },
+                            anchor_open,
+                        ));
                     rows.push(
                         setting_card(
                             icons::panel_left(),
@@ -628,20 +674,30 @@ pub(crate) fn settings_view(core: &Rc<Core>) -> impl IntoElement {
                             }
                         }
                     })
+                    .on_open_change(move |event: &SelectEvent| {
+                        if let SelectEvent::OpenChange(open, _) = event {
+                            margin_open.set(*open);
+                        }
+                    })
                     .accessibility_label(move || {
                         SharedString::from(t(form.lang.get(), margin_title_key))
                     })
                     .popup_class(select_popup_class())
+                    .popup_starting_class(select_popup_starting_class())
+                    .popup_ending_class(select_popup_ending_class())
                     .item_class(select_item_class())
                     .render_item(select_item_renderer(form.lang))
-                    .trigger(select_trigger(move || {
-                        let index = form.margin_idx.get();
-                        let value = ALLOWED_LEFT_MARGIN_PX
-                            .get(index)
-                            .copied()
-                            .unwrap_or(ALLOWED_LEFT_MARGIN_PX[0]);
-                        format!("{value} px")
-                    }));
+                    .trigger(select_trigger(
+                        move || {
+                            let index = form.margin_idx.get();
+                            let value = ALLOWED_LEFT_MARGIN_PX
+                                .get(index)
+                                .copied()
+                                .unwrap_or(ALLOWED_LEFT_MARGIN_PX[0]);
+                            format!("{value} px")
+                        },
+                        margin_open,
+                    ));
                 rows.push(
                     setting_card(
                         margin_icon,

@@ -4,7 +4,10 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use nsh_base::plot::{grid, line, plot, plot_axis, AxisPlacement, TickFormat, TooltipPlacement};
+use nsh_base::plot::{
+    grid, line, plot, plot_appear_scope, plot_axis, AppearKey, AxisPlacement, PlotMotion,
+    TickFormat, TooltipPlacement,
+};
 use nsh_base::{button, tooltip};
 use nsh_core::element::{RowAccessor, Rows};
 use nsh_core::prelude::*;
@@ -296,6 +299,33 @@ fn tooltip_card_class() -> &'static str {
     }
 }
 
+fn chart_motion() -> PlotMotion {
+    PlotMotion {
+        pointer: Some(Spring {
+            stiffness: 420.0,
+            damping: 34.0,
+            mass: 1.0,
+            ..Spring::default()
+        }),
+        enter: Some(Timing::new(110.0, Easing::EaseOut)),
+        exit: Some(Timing::new(90.0, Easing::EaseIn)),
+        appear: Some(Timing::new(320.0, Easing::Bezier(0.16, 1.0, 0.3, 1.0))),
+        update: None,
+    }
+}
+
+fn copy_feedback() -> MotionSpec {
+    MotionSpec::new(KeyframeTiming::new(180.0).easing(Easing::EaseOut))
+        .track(
+            MotionChannel::Opacity,
+            [Keyframe::at(0.0, 0.0), Keyframe::at(1.0, 1.0)],
+        )
+        .track(
+            MotionChannel::Scale,
+            [Keyframe::at(0.0, 0.8), Keyframe::at(1.0, 1.0)],
+        )
+}
+
 fn chart_ticks(
     labels: &[(f32, String)],
     max_index: f64,
@@ -513,6 +543,8 @@ fn history_body(inner: Rc<HistoryInner>, hover: Signal<Option<u32>>) -> AnyEleme
                 domain: Some([Y_AXIS_MIN, Y_AXIS_MAX]),
                 reverse: false,
             })
+            .motion(chart_motion())
+            .appear_generation(AppearKey::Number(range.seconds() as f64))
             .accessibility_label(chart_label.clone())
             .accessibility_value(Some(nsh_base::plot::PlotAccessibilityValue {
                 min: None,
@@ -596,7 +628,13 @@ fn history_body(inner: Rc<HistoryInner>, hover: Signal<Option<u32>>) -> AnyEleme
                     .label_class("text-xs pt-1.5"),
             );
         }
-        chart_area = chart_area.child(plot_el);
+        chart_area = chart_area.child(
+            plot_appear_scope()
+                .id(AppearKey::Number(range.seconds() as f64))
+                .flex_1()
+                .w_full()
+                .child(plot_el),
+        );
     }
 
     let status: Option<(String, Option<String>, bool)> = if loading {
@@ -765,6 +803,19 @@ pub(crate) fn history_view(lang: Signal<Language>, popup_width: f32) -> impl Int
     let disabled_inner = Rc::clone(&inner);
     let icon_inner = Rc::clone(&inner);
     let glass = theme::glass_available();
+    let feedback = motion();
+    let feedback_inner = Rc::clone(&inner);
+    let feedback_active = Rc::new(Cell::new(false));
+    effect(move || {
+        let active = feedback_inner.copied.get() || feedback_inner.copy_failed.get();
+        if active {
+            if !feedback_active.replace(true) {
+                let _ = feedback.play(copy_feedback());
+            }
+        } else {
+            feedback_active.set(false);
+        }
+    });
     let copy_button = FocusRing::new()
         .apply_button(
             button()
@@ -806,6 +857,9 @@ pub(crate) fn history_view(lang: Signal<Language>, popup_width: f32) -> impl Int
                 })
                 .border_1()
                 .border_color(theme::control_stroke_default())
+                .transition_colors()
+                .duration(150.0)
+                .ease_out()
                 .hover(move |s| {
                     s.bg(if glass {
                         theme::glass_button_hover()
@@ -824,7 +878,7 @@ pub(crate) fn history_view(lang: Signal<Language>, popup_width: f32) -> impl Int
                     v.glass_effect(GlassEffect::Regular.interactive())
                 }),
         )
-        .child(dynamic({
+        .child(view().bind_motion(&feedback).child(dynamic({
             move || -> AnyElement {
                 let _ = icon_inner.rev.get();
                 let copied = icon_inner.copied.get();
@@ -845,7 +899,7 @@ pub(crate) fn history_view(lang: Signal<Language>, popup_width: f32) -> impl Int
                         .into_element()
                 }
             }
-        }));
+        })));
 
     let header = view()
         .w_full()
