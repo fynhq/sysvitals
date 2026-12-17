@@ -32,12 +32,10 @@ objc2-app-kit = { version = "=0.3.2", features = [
     "NSMenuItem",
     "NSAttributedString",
     "NSResponder",
-    "NSRunningApplication",
     "NSScreen",
     "NSStatusBar",
     "NSStatusItem",
     "NSStringDrawing",
-    "NSTrackingArea",
     "NSView",
     "NSWindow",
     "NSWorkspace",
@@ -45,14 +43,11 @@ objc2-app-kit = { version = "=0.3.2", features = [
 ] }
 objc2-foundation = { version = "=0.3.2", features = [
     "NSAttributedString",
-    "NSDate",
     "NSDictionary",
     "NSNotification",
     "NSRunLoop",
     "NSString",
-    "NSThread",
     "NSTimer",
-    "NSValue",
     "block2",
 ] }
 block2 = "=0.6.2"

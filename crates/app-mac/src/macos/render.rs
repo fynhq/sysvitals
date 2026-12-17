@@ -67,21 +67,11 @@ pub(crate) fn layout_dual(
 }
 
 pub(crate) fn metric_reserve(metric: Metric, cfg: &Config, font: &Retained<NSFont>) -> f64 {
-    let value = match metric {
-        Metric::Cpu | Metric::Mem => PERCENT_RESERVE,
-        Metric::Up | Metric::Down => RATE_RESERVE,
-    };
-    make_run(&join_prefix(metric_prefix(metric, cfg), value), font).1
-}
-
-pub(crate) fn split_cell(text: &str, prefix: &str) -> (String, String) {
-    let text = text.trim_end();
-    if !prefix.is_empty() {
-        if let Some(rest) = text.strip_prefix(prefix) {
-            return (prefix.to_string(), rest.trim_start().to_string());
-        }
-    }
-    (String::new(), text.to_string())
+    make_run(
+        &join_prefix(metric_prefix(metric, cfg), reserve_value(metric)),
+        font,
+    )
+    .1
 }
 
 pub(crate) fn column_reserve(metrics: &[Metric], cfg: &Config, font: &Retained<NSFont>) -> f64 {
@@ -101,10 +91,6 @@ pub(crate) fn dual_row_font(size: f64) -> Retained<NSFont> {
 
 pub(crate) fn render_indicator(row: &FormattedRow, cfg: &Config) {
     let dual = cfg.display.dual_row && row.lines.len() > 1;
-    if !cfg.display.show_resources && !cfg.display.show_network {
-        clear_indicator();
-        return;
-    }
     let img_h = NSStatusBar::systemStatusBar().thickness();
 
     let base = NSFont::menuBarFontOfSize(0.0);
@@ -126,7 +112,7 @@ pub(crate) fn render_indicator(row: &FormattedRow, cfg: &Config) {
     let mut items: Vec<DrawItem> = Vec::new();
     let mut texts: Vec<String> = Vec::new();
     let width;
-    let mut line_step = 0.0_f64;
+    let mut line_step: f64;
     if dual {
         let (left_metrics, right_metrics) = column_metrics(cfg);
         for line in &row.lines {
@@ -222,33 +208,12 @@ pub(crate) fn render_indicator(row: &FormattedRow, cfg: &Config) {
             }
         }
     } else {
-        let parts: Vec<String> = if !row.items.is_empty() {
-            row.items.clone()
-        } else {
-            let mut v = Vec::new();
-            for line in &row.lines {
-                v.push(line.left.clone());
-                if !line.right.is_empty() {
-                    v.push(line.right.clone());
-                }
-            }
-            v
-        };
-        if parts.is_empty() {
-            clear_indicator();
-            return;
-        }
+        let parts: Vec<String> = row.items.clone();
         let metrics = visible_metrics(cfg);
-        let mut slots: Vec<f64> = metrics
+        let slots: Vec<f64> = metrics
             .iter()
             .map(|m| metric_reserve(*m, cfg, &font))
             .collect();
-        if slots.len() != parts.len() {
-            slots = parts
-                .iter()
-                .map(|p| make_run(p.trim_end(), &font).1)
-                .collect();
-        }
         let count = parts.len();
         let mut slot_start = 0.0;
         for (i, part) in parts.into_iter().enumerate() {
@@ -271,16 +236,6 @@ pub(crate) fn render_indicator(row: &FormattedRow, cfg: &Config) {
         return;
     }
 
-    let sig = format!(
-        "{dual}|{img_h:.1}|{:.2}|{width:.1}|{line_step:.2}|{}",
-        font.pointSize(),
-        texts.join("\u{1}")
-    );
-    if DRAW_SIGNATURE.with(|s| *s.borrow() == sig) {
-        RENDER_INPUT_SIGNATURE.with(|s| *s.borrow_mut() = input_signature.clone());
-        return;
-    }
-
     let draw_items = items.clone();
     let draw_block = block2::RcBlock::new(move |_rect: NSRect| -> Bool {
         for it in &draw_items {
@@ -295,7 +250,6 @@ pub(crate) fn render_indicator(row: &FormattedRow, cfg: &Config) {
     STATUS_IMAGE.with(|slot| {
         *slot.borrow_mut() = Some(StatusImage { image, width });
     });
-    DRAW_SIGNATURE.with(|s| *s.borrow_mut() = sig);
     RENDER_INPUT_SIGNATURE.with(|s| *s.borrow_mut() = input_signature);
     apply_status_image();
     if !FIRST_FRAME_LOGGED.replace(true) {
@@ -311,7 +265,6 @@ pub(crate) fn render_indicator(row: &FormattedRow, cfg: &Config) {
 }
 
 fn invalidate_draw_signature() {
-    DRAW_SIGNATURE.with(|s| s.borrow_mut().clear());
     RENDER_INPUT_SIGNATURE.with(|s| s.borrow_mut().clear());
 }
 
@@ -391,43 +344,4 @@ pub(crate) fn disable_button_highlight(button: &NSStatusBarButton) {
     };
     cell.setHighlightsBy(NSCellStyleMask::NoCellMask);
     cell.setShowsStateBy(NSCellStyleMask::NoCellMask);
-}
-
-#[cfg(test)]
-mod tests {
-    use super::split_cell;
-
-    #[test]
-    fn split_cell_keeps_the_configured_prefix_separate() {
-        assert_eq!(
-            split_cell("CPU 42%", "CPU"),
-            ("CPU".to_owned(), "42%".to_owned())
-        );
-    }
-
-    #[test]
-    fn split_cell_trims_spacing_around_the_value() {
-        assert_eq!(
-            split_cell("CPU   42%  ", "CPU"),
-            ("CPU".to_owned(), "42%".to_owned())
-        );
-    }
-
-    #[test]
-    fn split_cell_without_a_prefix_returns_the_whole_value() {
-        assert_eq!(split_cell("42%", ""), (String::new(), "42%".to_owned()));
-    }
-
-    #[test]
-    fn split_cell_with_only_the_prefix_has_an_empty_value() {
-        assert_eq!(split_cell("CPU", "CPU"), ("CPU".to_owned(), String::new()));
-    }
-
-    #[test]
-    fn split_cell_prefix_mismatch_keeps_the_text_whole() {
-        assert_eq!(
-            split_cell("NET 1.2 MB/s", "CPU"),
-            (String::new(), "NET 1.2 MB/s".to_owned())
-        );
-    }
 }

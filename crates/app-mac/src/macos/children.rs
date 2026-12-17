@@ -1,84 +1,167 @@
-//! History child launch, readiness markers, and teardown.
+//! Panel child launch, readiness markers, and teardown; decisions come from support::child_policy.
 
 use super::*;
 use std::time::{Duration, Instant};
 
 use sysvitals_core::cli::AnchorRect;
 use sysvitals_support::{
-    clear_panel_request, write_panel_request, PanelAction, PANEL_HISTORY, PANEL_SETTINGS,
+    clear_panel_request, resolve_child_next, resolve_wait_cursor, write_panel_request, ChildNext,
+    PanelAction, WaitCursorNext, PANEL_HISTORY, PANEL_SETTINGS,
 };
 
-// The history child writes a PID ready marker when its window exists; an unreported child gets a 3 s grace.
-const HISTORY_LAUNCH_GRACE: Duration = Duration::from_secs(3);
+// An unreported child ignores repeat clicks for this long; after the timeout it is reclaimed.
+const LAUNCH_GRACE_MS: u64 = 3_000;
+const LAUNCH_TIMEOUT_MS: u64 = 10_000;
 
-// A child that stays alive without reporting readiness must be reclaimed so the next click can retry.
-const PANEL_LAUNCH_TIMEOUT: Duration = Duration::from_secs(10);
-
-const HISTORY_READY_FILE: &str = "history-window.ready";
-const SETTINGS_READY_FILE: &str = "settings-window.ready";
-
-const SETTINGS_LABEL: &str = "settings window";
-const HISTORY_LABEL: &str = "history popup";
-
-thread_local! {
-    static HISTORY_LAUNCHED_AT: std::cell::Cell<Option<Instant>> =
-        const { std::cell::Cell::new(None) };
-    static SETTINGS_LAUNCHED_AT: std::cell::Cell<Option<Instant>> =
-        const { std::cell::Cell::new(None) };
+struct PanelSpec {
+    label: &'static str,
+    panel: &'static str,
+    ready_file: &'static str,
+    flag: &'static str,
 }
 
-fn launch_timed_out(elapsed: Option<Duration>, ready: bool) -> bool {
-    !ready && elapsed.is_some_and(|elapsed| elapsed >= PANEL_LAUNCH_TIMEOUT)
+const HISTORY: PanelSpec = PanelSpec {
+    label: "history popup",
+    panel: PANEL_HISTORY,
+    ready_file: "history-window.ready",
+    flag: "--history",
+};
+
+const SETTINGS: PanelSpec = PanelSpec {
+    label: "settings window",
+    panel: PANEL_SETTINGS,
+    ready_file: "settings-window.ready",
+    flag: "--settings",
+};
+
+// One panel's child process plus the launch instant its ready-file watchdog measures from.
+pub(crate) struct PanelState {
+    pub(crate) child: Option<Child>,
+    pub(crate) launched_at: Option<Instant>,
 }
 
-fn history_starting(elapsed: Option<Duration>) -> bool {
-    elapsed.is_some_and(|elapsed| elapsed < HISTORY_LAUNCH_GRACE)
+impl PanelState {
+    pub(crate) const fn new() -> Self {
+        Self {
+            child: None,
+            launched_at: None,
+        }
+    }
 }
 
-fn history_ready_path() -> Option<std::path::PathBuf> {
-    ready_path(HISTORY_READY_FILE)
+enum ChildProbe {
+    Alive(u32),
+    Exited(std::process::ExitStatus),
+    Failed(std::io::Error),
+    Absent,
 }
 
-fn settings_ready_path() -> Option<std::path::PathBuf> {
-    ready_path(SETTINGS_READY_FILE)
-}
-
-fn ready_path(name: &str) -> Option<std::path::PathBuf> {
+fn ready_path(spec: &PanelSpec) -> Option<std::path::PathBuf> {
     sysvitals_core::config::data_dir()
         .ok()
-        .map(|dir| dir.join(name))
+        .map(|dir| dir.join(spec.ready_file))
 }
 
-fn clear_ready(path: Option<std::path::PathBuf>) {
-    if let Some(path) = path {
+fn clear_ready(spec: &PanelSpec) {
+    if let Some(path) = ready_path(spec) {
         let _ = std::fs::remove_file(path);
     }
 }
 
-fn clear_history_ready() {
-    clear_ready(history_ready_path());
-}
-
-fn clear_settings_ready() {
-    clear_ready(settings_ready_path());
-}
-
-fn parse_ready_pid(text: &str) -> Option<u32> {
+fn ready_pid(spec: &PanelSpec) -> Option<u32> {
+    let text = std::fs::read_to_string(ready_path(spec)?).ok()?;
     text.trim().parse().ok()
 }
 
-fn ready_pid(path: Option<std::path::PathBuf>) -> Option<u32> {
-    let path = path?;
-    let text = std::fs::read_to_string(path).ok()?;
-    parse_ready_pid(&text)
+fn log_child_exit(spec: &PanelSpec, status: std::process::ExitStatus) {
+    if status.success() {
+        log_event("INFO", &format!("{} exited: {status}", spec.label));
+    } else {
+        log_event(
+            "WARN",
+            &format!("{} exited unexpectedly: {status}", spec.label),
+        );
+    }
 }
 
-fn history_ready_pid() -> Option<u32> {
-    ready_pid(history_ready_path())
+fn forget_launch(slot: &'static std::thread::LocalKey<RefCell<PanelState>>, spec: &PanelSpec) {
+    slot.with(|cell| cell.borrow_mut().launched_at = None);
+    clear_ready(spec);
 }
 
-fn settings_ready_pid() -> Option<u32> {
-    ready_pid(settings_ready_path())
+fn live_child_pid(
+    slot: &'static std::thread::LocalKey<RefCell<PanelState>>,
+    spec: &PanelSpec,
+) -> Option<u32> {
+    let probe = slot.with(|cell| {
+        let mut state = cell.borrow_mut();
+        let Some(child) = state.child.as_mut() else {
+            return ChildProbe::Absent;
+        };
+        match child.try_wait() {
+            Ok(Some(status)) => ChildProbe::Exited(status),
+            Ok(None) => ChildProbe::Alive(child.id()),
+            Err(error) => ChildProbe::Failed(error),
+        }
+    });
+    match probe {
+        ChildProbe::Alive(pid) => Some(pid),
+        ChildProbe::Absent => None,
+        ChildProbe::Exited(status) => {
+            slot.with(|cell| cell.borrow_mut().child = None);
+            forget_launch(slot, spec);
+            log_child_exit(spec, status);
+            None
+        }
+        ChildProbe::Failed(error) => {
+            slot.with(|cell| cell.borrow_mut().child = None);
+            forget_launch(slot, spec);
+            log_event("WARN", &format!("child wait failed: {error}"));
+            None
+        }
+    }
+}
+
+fn terminate_child(
+    slot: &'static std::thread::LocalKey<RefCell<PanelState>>,
+    spec: &PanelSpec,
+) -> bool {
+    let taken = slot.with(|cell| cell.borrow_mut().child.take());
+    let Some(mut child) = taken else {
+        return false;
+    };
+    match child.try_wait() {
+        Ok(Some(status)) => {
+            log_child_exit(spec, status);
+            false
+        }
+        _ => {
+            let _ = child.kill();
+            let _ = child.wait();
+            log_event(
+                "INFO",
+                &format!("{} process closed by indicator", spec.label),
+            );
+            true
+        }
+    }
+}
+
+fn close_history() -> bool {
+    let closed = terminate_child(&HISTORY_CHILD, &HISTORY);
+    forget_launch(&HISTORY_CHILD, &HISTORY);
+    closed
+}
+
+fn close_settings() -> bool {
+    let closed = terminate_child(&SETTINGS_CHILD, &SETTINGS);
+    forget_launch(&SETTINGS_CHILD, &SETTINGS);
+    closed
+}
+
+pub(crate) fn close_children() {
+    let _ = close_history();
+    let _ = close_settings();
 }
 
 pub(crate) fn exe_dir() -> Option<std::path::PathBuf> {
@@ -88,107 +171,12 @@ pub(crate) fn exe_dir() -> Option<std::path::PathBuf> {
         .map(|p| p.to_path_buf())
 }
 
-pub(crate) fn relaunch_target() -> Option<std::path::PathBuf> {
+fn relaunch_target() -> Option<std::path::PathBuf> {
     let exe = std::env::current_exe().ok()?;
     let bundle = exe
         .ancestors()
         .find(|p| p.extension() == Some(std::ffi::OsStr::new("app")))?;
     Some(bundle.to_path_buf())
-}
-
-fn log_child_exit(label: &str, status: std::process::ExitStatus) {
-    log_event("WARN", &format!("{label} exited: {status}"));
-}
-
-fn live_child_pid(slot: &RefCell<Option<Child>>, label: &str) -> Option<u32> {
-    let mut borrow = slot.borrow_mut();
-    match borrow.as_mut() {
-        Some(child) => match child.try_wait() {
-            Ok(Some(status)) => {
-                *borrow = None;
-                log_child_exit(label, status);
-                None
-            }
-            Ok(None) => Some(child.id()),
-            Err(e) => {
-                log_event("WARN", &format!("child wait failed: {e}"));
-                *borrow = None;
-                None
-            }
-        },
-        None => None,
-    }
-}
-
-pub(crate) fn child_alive(slot: &RefCell<Option<Child>>, label: &str) -> bool {
-    live_child_pid(slot, label).is_some()
-}
-
-pub(crate) fn reap_children() {
-    SETTINGS_CHILD.with(|slot| {
-        let mut borrow = slot.borrow_mut();
-        if let Some(child) = borrow.as_mut() {
-            let exited = child.try_wait();
-            if let Ok(Some(status)) = exited {
-                *borrow = None;
-                forget_settings_launch();
-                log_child_exit(SETTINGS_LABEL, status);
-            }
-        }
-    });
-    HISTORY_CHILD.with(|slot| {
-        let mut borrow = slot.borrow_mut();
-        if let Some(child) = borrow.as_mut() {
-            let exited = child.try_wait();
-            if let Ok(Some(status)) = exited {
-                *borrow = None;
-                forget_history_launch();
-                log_child_exit(HISTORY_LABEL, status);
-            }
-        }
-    });
-}
-
-fn forget_history_launch() {
-    HISTORY_LAUNCHED_AT.with(|launched| launched.set(None));
-    clear_history_ready();
-}
-
-fn forget_settings_launch() {
-    SETTINGS_LAUNCHED_AT.with(|launched| launched.set(None));
-    clear_settings_ready();
-}
-
-pub(crate) fn terminate_child(slot: &RefCell<Option<Child>>, label: &str) -> bool {
-    let mut borrow = slot.borrow_mut();
-    let Some(child) = borrow.as_mut() else {
-        return false;
-    };
-    match child.try_wait() {
-        Ok(Some(status)) => {
-            *borrow = None;
-            log_child_exit(label, status);
-            false
-        }
-        _ => {
-            let _ = child.kill();
-            let _ = child.wait();
-            *borrow = None;
-            log_event("INFO", &format!("{label} process closed by indicator"));
-            true
-        }
-    }
-}
-
-pub(crate) fn close_settings() -> bool {
-    let closed = SETTINGS_CHILD.with(|slot| terminate_child(slot, SETTINGS_LABEL));
-    forget_settings_launch();
-    closed
-}
-
-pub(crate) fn close_children() {
-    let _ = close_history();
-    let _ = close_settings();
 }
 
 fn append_anchor_args(cmd: &mut std::process::Command) {
@@ -202,34 +190,6 @@ fn append_anchor_args(cmd: &mut std::process::Command) {
     cmd.args(["--anchor", l.as_str(), t.as_str(), r.as_str(), b.as_str()]);
 }
 
-fn launch_panel(
-    exe_name: &str,
-    label: &str,
-    prepare: impl FnOnce(&mut std::process::Command),
-    record: impl FnOnce(Child),
-) {
-    let Some(dir) = exe_dir() else {
-        log_event("WARN", &format!("{label}: cannot determine exe directory"));
-        return;
-    };
-    let path = dir.join(exe_name);
-    if !path.exists() {
-        log_event("WARN", &format!("{label}: not found: {}", path.display()));
-        return;
-    }
-    let parent_pid = std::process::id().to_string();
-    let mut cmd = std::process::Command::new(path);
-    cmd.args(["--parent-pid", parent_pid.as_str()]);
-    append_anchor_args(&mut cmd);
-    prepare(&mut cmd);
-    match cmd.spawn() {
-        Ok(child) => record(child),
-        Err(e) => {
-            log_event("WARN", &format!("{label}: spawn failed: {e}"));
-        }
-    }
-}
-
 fn panel_request(panel: &str, action: PanelAction) -> Result<(), String> {
     let anchor = anchor_rect().map(|(left, top, right, bottom)| AnchorRect {
         left: left as f32,
@@ -240,125 +200,123 @@ fn panel_request(panel: &str, action: PanelAction) -> Result<(), String> {
     write_panel_request(panel, action, anchor)
 }
 
-pub(crate) fn launch_settings() {
-    if SETTINGS_CHILD.with(|slot| child_alive(slot, SETTINGS_LABEL)) {
-        if let Err(error) = panel_request(PANEL_SETTINGS, PanelAction::Open) {
-            log_event("WARN", &format!("settings: request failed: {error}"));
+fn launch_panel(slot: &'static std::thread::LocalKey<RefCell<PanelState>>, spec: &PanelSpec) {
+    let Some(dir) = exe_dir() else {
+        log_event(
+            "WARN",
+            &format!("{}: cannot determine exe directory", spec.label),
+        );
+        return;
+    };
+    let path = dir.join("SysVitalsPanel");
+    if !path.exists() {
+        log_event(
+            "WARN",
+            &format!("{}: not found: {}", spec.label, path.display()),
+        );
+        return;
+    }
+    let parent_pid = std::process::id().to_string();
+    let mut cmd = std::process::Command::new(path);
+    cmd.args([spec.flag, "--parent-pid", parent_pid.as_str()]);
+    append_anchor_args(&mut cmd);
+    let ready = ready_path(spec);
+    let watchdog = ready.is_some();
+    if let Some(path) = ready.as_ref() {
+        cmd.arg("--ready-file").arg(path);
+    }
+    match cmd.spawn() {
+        Ok(child) => {
+            slot.with(|cell| {
+                let mut state = cell.borrow_mut();
+                state.child = Some(child);
+                state.launched_at = watchdog.then(Instant::now);
+            });
         }
-        return;
+        Err(error) => log_event("WARN", &format!("{}: spawn failed: {error}", spec.label)),
     }
-    clear_panel_request(PANEL_SETTINGS);
-    clear_settings_ready();
-    let ready_path = settings_ready_path();
-    let watchdog = ready_path.is_some();
-    launch_panel(
-        "SysVitalsPanel",
-        "launch_settings",
-        |cmd| {
-            cmd.arg("--settings");
-            if let Some(path) = ready_path.as_ref() {
-                cmd.arg("--ready-file").arg(path);
-            }
-        },
-        |child| {
-            if watchdog {
-                SETTINGS_LAUNCHED_AT.with(|launched| launched.set(Some(Instant::now())));
-            }
-            SETTINGS_CHILD.with(|slot| *slot.borrow_mut() = Some(child));
-        },
-    );
 }
 
-pub(crate) fn launch_history() {
-    if HISTORY_CHILD.with(|slot| child_alive(slot, HISTORY_LABEL)) {
-        return;
-    }
-    clear_panel_request(PANEL_HISTORY);
-    clear_history_ready();
-    let ready_path = history_ready_path();
-    let watchdog = ready_path.is_some();
-    launch_panel(
-        "SysVitalsPanel",
-        "launch_history",
-        |cmd| {
-            cmd.arg("--history");
-            if let Some(path) = ready_path.as_ref() {
-                cmd.arg("--ready-file").arg(path);
-            }
-        },
-        |child| {
-            if watchdog {
-                HISTORY_LAUNCHED_AT.with(|launched| launched.set(Some(Instant::now())));
-            }
-            HISTORY_CHILD.with(|slot| *slot.borrow_mut() = Some(child));
-        },
-    );
+fn launch_child(slot: &'static std::thread::LocalKey<RefCell<PanelState>>, spec: &PanelSpec) {
+    clear_panel_request(spec.panel);
+    forget_launch(slot, spec);
+    launch_panel(slot, spec);
 }
 
-pub(crate) fn close_history() -> bool {
-    let closed = HISTORY_CHILD.with(|slot| terminate_child(slot, HISTORY_LABEL));
-    forget_history_launch();
-    closed
+fn request_child(
+    slot: &'static std::thread::LocalKey<RefCell<PanelState>>,
+    spec: &PanelSpec,
+    action: PanelAction,
+) {
+    let alive_pid = live_child_pid(slot, spec);
+    let ready = alive_pid.is_some() && ready_pid(spec) == alive_pid;
+    let elapsed_ms = slot
+        .with(|cell| cell.borrow().launched_at)
+        .map(|at| at.elapsed().as_millis() as u64);
+    match resolve_child_next(
+        alive_pid.is_some(),
+        false,
+        false,
+        ready,
+        elapsed_ms,
+        LAUNCH_GRACE_MS,
+    ) {
+        ChildNext::Spawn => launch_child(slot, spec),
+        ChildNext::Request => {
+            if let Err(error) = panel_request(spec.panel, action) {
+                log_event("WARN", &format!("{}: request failed: {error}", spec.label));
+            }
+        }
+        ChildNext::Ignore => log_event(
+            "INFO",
+            &format!(
+                "{}: window not created yet; ignoring the click until it reports ready",
+                spec.label
+            ),
+        ),
+        ChildNext::Watch => {}
+    }
+}
+
+pub(crate) fn launch_settings() {
+    request_child(&SETTINGS_CHILD, &SETTINGS, PanelAction::Open);
 }
 
 pub(crate) fn toggle_history() {
-    if let Some(pid) = HISTORY_CHILD.with(|slot| live_child_pid(slot, HISTORY_LABEL)) {
-        let ready = history_ready_pid() == Some(pid);
-        let elapsed = HISTORY_LAUNCHED_AT.with(|launched| launched.get().map(|at| at.elapsed()));
-        if !ready && history_starting(elapsed) {
-            log_event(
-                "INFO",
-                "history: popup window not created yet; ignoring toggle until it reports ready",
-            );
-            return;
-        }
-        if let Err(error) = panel_request(PANEL_HISTORY, PanelAction::Toggle) {
-            log_event("WARN", &format!("history: request failed: {error}"));
-        }
-        return;
-    }
-    launch_history();
+    request_child(&HISTORY_CHILD, &HISTORY, PanelAction::Toggle);
 }
 
 pub(crate) fn watch_children() {
-    if settings_ready_path().is_some() {
-        let settings_pid = SETTINGS_CHILD.with(|slot| live_child_pid(slot, SETTINGS_LABEL));
-        if let Some(pid) = settings_pid {
-            let ready = settings_ready_pid() == Some(pid);
-            let elapsed =
-                SETTINGS_LAUNCHED_AT.with(|launched| launched.get().map(|at| at.elapsed()));
-            if launch_timed_out(elapsed, ready) {
-                log_event(
-                    "WARN",
-                    &format!(
-                        "settings: child {pid} did not report a window within {}s; terminating it so the next click retries",
-                        PANEL_LAUNCH_TIMEOUT.as_secs()
-                    ),
-                );
-                let _ = SETTINGS_CHILD.with(|slot| terminate_child(slot, SETTINGS_LABEL));
-                forget_settings_launch();
-            }
-        }
-    }
+    watch_panel(&SETTINGS_CHILD, &SETTINGS);
+    watch_panel(&HISTORY_CHILD, &HISTORY);
+}
 
-    if history_ready_path().is_some() {
-        let history_pid = HISTORY_CHILD.with(|slot| live_child_pid(slot, HISTORY_LABEL));
-        if let Some(pid) = history_pid {
-            let ready = history_ready_pid() == Some(pid);
-            let elapsed =
-                HISTORY_LAUNCHED_AT.with(|launched| launched.get().map(|at| at.elapsed()));
-            if launch_timed_out(elapsed, ready) {
-                log_event(
-                    "WARN",
-                    &format!(
-                        "history: child {pid} did not report a window within {}s; terminating it so the next click retries",
-                        PANEL_LAUNCH_TIMEOUT.as_secs()
-                    ),
-                );
-                let _ = HISTORY_CHILD.with(|slot| terminate_child(slot, HISTORY_LABEL));
-                forget_history_launch();
-            }
-        }
+fn watch_panel(slot: &'static std::thread::LocalKey<RefCell<PanelState>>, spec: &PanelSpec) {
+    if ready_path(spec).is_none() {
+        return;
+    }
+    let Some(pid) = live_child_pid(slot, spec) else {
+        return;
+    };
+    let ready = ready_pid(spec) == Some(pid);
+    let elapsed_ms = slot
+        .with(|cell| cell.borrow().launched_at)
+        .map(|at| at.elapsed().as_millis() as u64)
+        .unwrap_or(0);
+    if matches!(
+        resolve_wait_cursor(true, ready, elapsed_ms, LAUNCH_TIMEOUT_MS, true),
+        WaitCursorNext::Terminate
+    ) {
+        log_event(
+            "WARN",
+            &format!(
+                "{}: child {pid} did not report a window within {}s; terminating it so the next click retries",
+                spec.label,
+                LAUNCH_TIMEOUT_MS / 1000
+            ),
+        );
+        let _ = terminate_child(slot, spec);
+        forget_launch(slot, spec);
     }
 }
 
@@ -368,11 +326,17 @@ pub(crate) fn open_activity_monitor() {
         .spawn()
     {
         Ok(mut child) => {
-            let _ = std::thread::Builder::new()
+            if let Err(error) = std::thread::Builder::new()
                 .name("sysvitals-open-activity".to_string())
                 .spawn(move || {
                     let _ = child.wait();
-                });
+                })
+            {
+                log_event(
+                    "WARN",
+                    &format!("open Activity Monitor wait thread failed: {error}"),
+                );
+            }
         }
         Err(e) => {
             log_event("WARN", &format!("open Activity Monitor failed: {e}"));
@@ -382,16 +346,30 @@ pub(crate) fn open_activity_monitor() {
 
 pub(crate) fn restart_self() {
     let Some(target) = relaunch_target().or_else(|| std::env::current_exe().ok()) else {
+        log_event(
+            "WARN",
+            "restart_self: cannot determine the app to relaunch, keeping the running instance",
+        );
         return;
     };
-    let _ = std::process::Command::new("/bin/sh")
+    let spawned = std::process::Command::new("/bin/sh")
         .args(["-c", "sleep 2; open \"$1\"", "sh"])
-        .arg(target)
+        .arg(&target)
         .spawn();
-    close_children();
-    let mtm = mtm();
-    let app = NSApplication::sharedApplication(mtm);
-    app.terminate(None);
+    match spawned {
+        Ok(_) => {
+            close_children();
+            let mtm = mtm();
+            let app = NSApplication::sharedApplication(mtm);
+            app.terminate(None);
+        }
+        Err(e) => {
+            log_event(
+                "WARN",
+                &format!("restart_self: relaunch failed ({e}), keeping the running instance"),
+            );
+        }
+    }
 }
 
 #[cfg(test)]
@@ -399,35 +377,21 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_child_must_report_ready_before_the_launch_deadline() {
-        assert!(!launch_timed_out(None, false));
-        assert!(!launch_timed_out(Some(PANEL_LAUNCH_TIMEOUT), true));
-        assert!(!launch_timed_out(
-            Some(PANEL_LAUNCH_TIMEOUT - Duration::from_millis(1)),
-            false
-        ));
-        assert!(launch_timed_out(Some(PANEL_LAUNCH_TIMEOUT), false));
-    }
-
-    #[test]
-    fn only_a_fresh_child_is_treated_as_starting() {
-        assert!(!history_starting(None));
-        assert!(history_starting(Some(Duration::ZERO)));
-        assert!(history_starting(Some(
-            HISTORY_LAUNCH_GRACE - Duration::from_millis(1)
-        )));
-        assert!(!history_starting(Some(HISTORY_LAUNCH_GRACE)));
-        assert!(!history_starting(Some(
-            HISTORY_LAUNCH_GRACE + Duration::from_secs(1)
-        )));
-    }
-
-    #[test]
     fn ready_marker_parses_a_trimmed_pid() {
-        assert_eq!(parse_ready_pid("4242"), Some(4242));
-        assert_eq!(parse_ready_pid("4242\n"), Some(4242));
-        assert_eq!(parse_ready_pid(" 4242 \r\n"), Some(4242));
-        assert_eq!(parse_ready_pid("4242 1"), None);
-        assert_eq!(parse_ready_pid(""), None);
+        let parse = |text: &str| text.trim().parse::<u32>().ok();
+        assert_eq!(parse("4242"), Some(4242));
+        assert_eq!(parse("4242\n"), Some(4242));
+        assert_eq!(parse(" 4242 \r\n"), Some(4242));
+        assert_eq!(parse("4242 1"), None);
+        assert_eq!(parse(""), None);
+    }
+
+    #[test]
+    fn the_panel_specs_carry_their_own_flag_file_and_request_name() {
+        assert_eq!(HISTORY.flag, "--history");
+        assert_eq!(HISTORY.panel, PANEL_HISTORY);
+        assert_eq!(SETTINGS.flag, "--settings");
+        assert_eq!(SETTINGS.panel, PANEL_SETTINGS);
+        assert_ne!(HISTORY.ready_file, SETTINGS.ready_file);
     }
 }

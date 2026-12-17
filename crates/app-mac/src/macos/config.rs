@@ -4,11 +4,13 @@ use super::*;
 
 // Login-item retry is only armed by a file-backed apply; a missing config cannot start auto-start on its own.
 fn retry_auto_start_if_due() {
-    let cfg = CONFIG.with(|c| c.borrow().clone());
+    let cfg = config_arc();
     AUTO_START.with(|controller| {
-        controller
-            .borrow_mut()
-            .retry_if_due(true, &cfg, set_launch_at_login_outcome);
+        controller.borrow_mut().retry_if_due(
+            CONFIG_FROM_FILE.get(),
+            &cfg,
+            set_launch_at_login_outcome,
+        );
     });
 }
 
@@ -16,11 +18,10 @@ pub(crate) fn reload_config_if_changed() {
     let poll = CONFIG_WATCHER
         .with(|watcher| sysvitals_support::poll_config(&mut watcher.borrow_mut(), "config reload"));
     let (cfg, issues, source) = match poll {
-        ConfigEvent::Unchanged => {
+        ConfigEvent::Unchanged | ConfigEvent::Failed => {
             retry_auto_start_if_due();
             return;
         }
-        ConfigEvent::Failed => return,
         ConfigEvent::Loaded {
             config,
             issues,
@@ -28,8 +29,9 @@ pub(crate) fn reload_config_if_changed() {
         } => (config, issues, source),
     };
     log_sanitize_issues("config repair", &issues);
-    CONFIG.with(|c| *c.borrow_mut() = cfg.clone());
-    if source == sysvitals_core::config::ConfigSource::File {
+    CONFIG_FROM_FILE.set(source == sysvitals_core::config::ConfigSource::File);
+    store_config(cfg.clone());
+    if CONFIG_FROM_FILE.get() {
         apply_auto_start(&cfg);
     } else {
         AUTO_START.with(|controller| controller.borrow_mut().reset());

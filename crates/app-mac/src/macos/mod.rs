@@ -16,6 +16,7 @@ use std::cell::RefCell;
 use std::os::fd::IntoRawFd;
 use std::process::Child;
 use std::sync::atomic::{AtomicI32, Ordering};
+use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use sysvitals_support::{
@@ -40,8 +41,8 @@ use objc2_foundation::{
 };
 
 use sysvitals_core::format::{
-    column_metrics, format_frame, join_prefix, metric_prefix, visible_metrics, PERCENT_RESERVE,
-    RATE_RESERVE,
+    column_metrics, format_frame, join_prefix, metric_prefix, reserve_value, split_cell,
+    visible_metrics,
 };
 use sysvitals_core::{t, Config, ConfigWatcher, FormattedRow, HistoryWriterSlot, Metric, Sampler};
 
@@ -216,7 +217,8 @@ fn install_signal_logging() {
 
 thread_local! {
     static SAMPLER: RefCell<Option<Sampler>> = const { RefCell::new(None) };
-    static CONFIG: RefCell<Config> = RefCell::new(Config::default());
+    static CONFIG: RefCell<Option<Arc<Config>>> = const { RefCell::new(None) };
+    static CONFIG_FROM_FILE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     static STATUS_ITEM: RefCell<Option<Retained<NSStatusItem>>> = const { RefCell::new(None) };
     static CONFIG_WATCHER: RefCell<ConfigWatcher> = RefCell::new(ConfigWatcher::new());
     static MTM: RefCell<Option<MainThreadMarker>> = const { RefCell::new(None) };
@@ -225,18 +227,29 @@ thread_local! {
     static SAMPLE_TIMER: RefCell<Option<Retained<NSTimer>>> = const { RefCell::new(None) };
     static APPLIED_INTERVAL_MS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
     static AUTO_START: RefCell<AutoStartController> = RefCell::new(AutoStartController::new());
-    static SETTINGS_CHILD: RefCell<Option<Child>> = const { RefCell::new(None) };
-    static HISTORY_CHILD: RefCell<Option<Child>> = const { RefCell::new(None) };
+    static SETTINGS_CHILD: RefCell<PanelState> = const { RefCell::new(PanelState::new()) };
+    static HISTORY_CHILD: RefCell<PanelState> = const { RefCell::new(PanelState::new()) };
     static ACTION_HANDLER: RefCell<Option<Retained<ActionHandler>>> = const { RefCell::new(None) };
 
-
-    static DRAW_SIGNATURE: RefCell<String> = const { RefCell::new(String::new()) };
     static RENDER_INPUT_SIGNATURE: RefCell<String> = const { RefCell::new(String::new()) };
     static DUAL_SHRUNK_FONT: std::cell::Cell<f64> = const { std::cell::Cell::new(0.0) };
     static DUAL_OVERFLOW_LOGGED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     static STATUS_IMAGE: RefCell<Option<StatusImage>> = const { RefCell::new(None) };
     static ACCESSIBILITY_APPLIED: RefCell<String> = const { RefCell::new(String::new()) };
     static FIRST_FRAME_LOGGED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+// Hot path: clone the Arc, not the Config.
+pub(crate) fn config_arc() -> Arc<Config> {
+    CONFIG.with(|slot| {
+        slot.borrow()
+            .clone()
+            .unwrap_or_else(|| Arc::new(Config::default()))
+    })
+}
+
+pub(crate) fn store_config(config: Config) {
+    CONFIG.with(|slot| *slot.borrow_mut() = Some(Arc::new(config)));
 }
 
 pub(crate) fn shutdown_history_writer() {
@@ -354,14 +367,7 @@ define_class!(
             let mtm = mtm();
             NSApplication::sharedApplication(mtm).terminate(None);
         }
-    }
 
-    unsafe impl NSObjectProtocol for ActionHandler {}
-
-    // SAFETY: `NSApplicationDelegate` adds no safety requirements of its
-    // own; the only requirement is main-thread confinement, which the
-    // `MainThreadOnly` thread kind above provides.
-    unsafe impl NSApplicationDelegate for ActionHandler {
         #[unsafe(method(applicationDidWake:))]
         fn application_did_wake(&self, _notification: &NSNotification) {
             sysvitals_support::request_history_resync();
@@ -370,7 +376,14 @@ define_class!(
                 "system woke from sleep; requesting a history re-anchor",
             );
         }
+    }
 
+    unsafe impl NSObjectProtocol for ActionHandler {}
+
+    // SAFETY: `NSApplicationDelegate` adds no safety requirements of its
+    // own; the only requirement is main-thread confinement, which the
+    // `MainThreadOnly` thread kind above provides.
+    unsafe impl NSApplicationDelegate for ActionHandler {
         #[unsafe(method(applicationWillTerminate:))]
         fn application_will_terminate(&self, _notification: &NSNotification) {
             close_children();
@@ -459,15 +472,16 @@ pub(crate) fn run() {
         match CONFIG_WATCHER.with(|w| w.borrow_mut().load_initial()) {
             Ok((cfg, issues, source)) => {
                 log_sanitize_issues("config repair", &issues);
-                CONFIG.with(|c| *c.borrow_mut() = cfg);
                 initial_config_ok = source == sysvitals_core::config::ConfigSource::File;
+                CONFIG_FROM_FILE.set(initial_config_ok);
+                store_config(cfg);
             }
             Err(e) => {
                 log_event("WARN", &format!("config load failed: {e}; using defaults"));
             }
         }
 
-        let cfg = CONFIG.with(|c| c.borrow().clone());
+        let cfg = config_arc();
         log_event(
             "INFO",
             &format!(
@@ -479,7 +493,7 @@ pub(crate) fn run() {
         log_event("INFO", &format!("config loaded: {}", cfg.summary()));
         if initial_config_ok {
             apply_auto_start(&cfg);
-            log_event("INFO", "startup: login-item state applied");
+            log_event("INFO", "startup: login-item state checked");
         }
 
         tick();

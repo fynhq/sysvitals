@@ -3,7 +3,7 @@
 use super::*;
 
 pub(crate) fn reschedule_if_interval_changed() {
-    let interval_ms = CONFIG.with(|c| c.borrow().sample.interval_ms);
+    let interval_ms = config_arc().sample.interval_ms;
     if APPLIED_INTERVAL_MS.get() == interval_ms {
         return;
     }
@@ -28,10 +28,9 @@ pub(crate) fn reschedule_if_interval_changed() {
 pub(crate) fn tick() {
     reload_config_if_changed();
     reschedule_if_interval_changed();
-    reap_children();
     watch_children();
 
-    let cfg = CONFIG.with(|c| c.borrow().clone());
+    let cfg = config_arc();
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_secs() as i64)

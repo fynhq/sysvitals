@@ -30,7 +30,7 @@ pub(crate) fn show_context_menu() {
         let app = NSApplication::sharedApplication(mtm);
         let appearance = app.effectiveAppearance();
         menu.setAppearance(Some(&appearance));
-        let lang = CONFIG.with(|c| c.borrow().display.language);
+        let lang = config_arc().display.language;
 
         menu.addItem(&menu_item(
             mtm,
