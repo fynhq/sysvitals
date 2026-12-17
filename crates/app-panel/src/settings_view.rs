@@ -112,12 +112,20 @@ fn select_trigger(label: impl IntoReactive<SharedString>) -> impl IntoElement {
         )
         .child(
             text(label)
+                .min_w(px(0.0))
+                .flex_shrink(1.0)
                 .text_size(px(theme::BODY_SIZE))
                 .text_color(fg)
                 .number_of_lines(1)
                 .text_overflow(nsh_core::EllipsizeMode::Tail),
         )
-        .child(icons::chevron_down().w(px(12.0)).h(px(12.0)).text_color(fg))
+        .child(
+            icons::chevron_down()
+                .w(px(12.0))
+                .h(px(12.0))
+                .flex_shrink_0()
+                .text_color(fg),
+        )
 }
 
 fn select_popup_class() -> &'static str {
