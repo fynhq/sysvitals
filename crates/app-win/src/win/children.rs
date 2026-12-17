@@ -150,20 +150,38 @@ pub(crate) fn close_children() {
 }
 
 static PREWARM_POLICY: Mutex<Option<RespawnPolicy>> = Mutex::new(None);
-static PREWARM_DUE_MS: AtomicU64 = AtomicU64::new(0);
+static PREWARM_DUE: Mutex<Option<Instant>> = Mutex::new(None);
+// A host that stayed up this long is healthy; its earlier crash attempts no longer count.
+const PREWARM_STABLE_RUN: Duration = Duration::from_secs(60);
 
-fn schedule_prewarm_retry() {
+fn reset_prewarm_policy() {
+    let mut guard = PREWARM_POLICY
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
+    *guard = None;
+}
+
+fn cancel_prewarm_retry() {
+    *PREWARM_DUE
+        .lock()
+        .unwrap_or_else(|error| error.into_inner()) = None;
+}
+
+fn schedule_prewarm_retry(reason: &str) {
     let mut guard = PREWARM_POLICY
         .lock()
         .unwrap_or_else(|error| error.into_inner());
     let policy = guard.get_or_insert_with(RespawnPolicy::new);
     match policy.next_delay_ms() {
         Some(delay) => {
-            PREWARM_DUE_MS.store(now_ms().saturating_add(delay).max(1), Ordering::Relaxed);
+            *PREWARM_DUE
+                .lock()
+                .unwrap_or_else(|error| error.into_inner()) =
+                Some(Instant::now() + Duration::from_millis(delay));
             log_event(
                 "WARN",
                 &format!(
-                    "history host exited; re-prewarming in {delay}ms (attempt {})",
+                    "{reason}; re-prewarming in {delay}ms (attempt {})",
                     policy.attempts()
                 ),
             );
@@ -176,12 +194,18 @@ fn schedule_prewarm_retry() {
 }
 
 pub(crate) fn prewarm_tick() {
-    let due = PREWARM_DUE_MS.load(Ordering::Relaxed);
-    if due == 0 || now_ms() < due {
-        return;
+    let due = {
+        let mut guard = PREWARM_DUE
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        match *guard {
+            Some(at) if Instant::now() >= at => guard.take().is_some(),
+            _ => false,
+        }
+    };
+    if due {
+        prewarm_history();
     }
-    PREWARM_DUE_MS.store(0, Ordering::Relaxed);
-    prewarm_history();
 }
 
 pub(crate) fn reap_children() {
@@ -193,12 +217,21 @@ pub(crate) fn reap_children() {
         let mut child = lock(&SETTINGS);
         child_alive(&mut child, "settings")
     };
-    let alive = {
+    let (alive, stable) = {
         let mut child = lock(&HISTORY);
-        child_alive(&mut child, "history")
+        let alive = child_alive(&mut child, "history");
+        (
+            alive,
+            alive
+                && child
+                    .started_at
+                    .is_some_and(|at| at.elapsed() >= PREWARM_STABLE_RUN),
+        )
     };
-    if was_alive && was_prewarm && !alive {
-        schedule_prewarm_retry();
+    if stable {
+        reset_prewarm_policy();
+    } else if was_alive && was_prewarm && !alive {
+        schedule_prewarm_retry("history host exited");
     }
 }
 
@@ -301,10 +334,10 @@ fn spawn_child(
 ) -> bool {
     {
         let mut child = lock(slot);
-        if child.launching {
+        if child.launching || child.handle.is_some() {
             log_event(
                 "INFO",
-                &format!("{label} launch skipped: another launch is in flight"),
+                &format!("{label} launch skipped: a host is already running or launching"),
             );
             return false;
         }
@@ -317,12 +350,18 @@ fn spawn_child(
             "WARN",
             &format!("{label} launch: cannot determine exe directory"),
         );
+        if prewarm {
+            schedule_prewarm_retry("history host launch failed");
+        }
         return false;
     };
     let exe_path = format!("{dir}\\{exe_name}");
     if !std::path::Path::new(&exe_path).exists() {
         lock(slot).launching = false;
         log_event("WARN", &format!("{label} launch: not found: {exe_path}"));
+        if prewarm {
+            schedule_prewarm_retry("history host launch failed");
+        }
         return false;
     }
     log_event("INFO", &format!("launching {exe_name} {args}"));
@@ -356,6 +395,9 @@ fn spawn_child(
                 }
                 Err(e) => {
                     log_event("WARN", &format!("{label} launch failed: {e}"));
+                    if prewarm {
+                        schedule_prewarm_retry("history host launch failed");
+                    }
                 }
             }
             lock(slot).launching = false;
@@ -373,6 +415,9 @@ fn spawn_child(
     if spawned.is_err() {
         lock(slot).launching = false;
         log_event("WARN", &format!("{label} launch thread failed"));
+        if prewarm {
+            schedule_prewarm_retry("history host launch failed");
+        }
         return false;
     }
     true
@@ -435,6 +480,7 @@ pub(crate) fn launch_settings(hwnd: HWND) {
 }
 
 fn launch_history(hwnd: HWND) {
+    cancel_prewarm_retry();
     clear_panel_request(PANEL_HISTORY);
     history_wait_cursor_begin();
     if !spawn_child(
@@ -496,15 +542,8 @@ static WAIT_TARGET: AtomicU32 = AtomicU32::new(WAIT_NONE);
 static WAIT_SINCE_MS: AtomicU64 = AtomicU64::new(0);
 const WAIT_CURSOR_TIMEOUT_MS: u64 = 10_000;
 
-fn now_ms() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|elapsed| elapsed.as_millis() as u64)
-        .unwrap_or(0)
-}
-
 fn wait_cursor_begin(target: u32) {
-    WAIT_SINCE_MS.store(now_ms(), Ordering::Relaxed);
+    WAIT_SINCE_MS.store(sysvitals_support::unix_ms(), Ordering::Relaxed);
     WAIT_TARGET.store(target, Ordering::Relaxed);
     if let Ok(cursor) = unsafe { LoadCursorW(None, IDC_WAIT) } {
         unsafe { SetCursor(Some(cursor)) };
@@ -546,7 +585,8 @@ pub(crate) fn wait_cursor_clear() {
 
 pub(crate) fn wait_cursor_reconcile() {
     let target = WAIT_TARGET.load(Ordering::Relaxed);
-    let waited_ms = now_ms().saturating_sub(WAIT_SINCE_MS.load(Ordering::Relaxed));
+    let waited_ms =
+        sysvitals_support::unix_ms().saturating_sub(WAIT_SINCE_MS.load(Ordering::Relaxed));
     let alive = match target {
         WAIT_HISTORY => child_alive(&mut lock(&HISTORY), "history"),
         WAIT_SETTINGS => child_alive(&mut lock(&SETTINGS), "settings"),
@@ -666,19 +706,75 @@ fn visible_task_manager() -> bool {
     }
 }
 
+fn physical_monitors() -> Vec<sysvitals_core::layout::Monitor> {
+    use sysvitals_core::layout::Monitor;
+    unsafe extern "system" fn collect(
+        monitor: HMONITOR,
+        _hdc: HDC,
+        _rect: *mut RECT,
+        data: LPARAM,
+    ) -> BOOL {
+        let mut info = MONITORINFOEXW::default();
+        info.monitorInfo.cbSize = std::mem::size_of::<MONITORINFOEXW>() as u32;
+        // SAFETY: `info` declares its extended size and `data` is the vector alive during the call.
+        unsafe {
+            if !GetMonitorInfoW(monitor, &mut info as *mut _ as *mut MONITORINFO).as_bool() {
+                return BOOL(1);
+            }
+            let native = info.monitorInfo.rcMonitor;
+            if native.right <= native.left || native.bottom <= native.top {
+                return BOOL(1);
+            }
+            let (mut dpi, mut dpi_y) = (96u32, 96u32);
+            let scale = if GetDpiForMonitor(monitor, MDT_EFFECTIVE_DPI, &mut dpi, &mut dpi_y)
+                .is_ok()
+                && dpi > 0
+            {
+                dpi as f32 / 96.0
+            } else {
+                1.0
+            };
+            let monitors = &mut *(data.0 as *mut Vec<Monitor>);
+            monitors.push(Monitor {
+                left: native.left,
+                top: native.top,
+                right: native.right,
+                bottom: native.bottom,
+                scale,
+                primary: info.monitorInfo.dwFlags & MONITORINFOF_PRIMARY != 0,
+            });
+            BOOL(1)
+        }
+    }
+    let mut monitors: Vec<Monitor> = Vec::new();
+    // SAFETY: `collect` only runs during the call, with this vector alive.
+    unsafe {
+        let _ = EnumDisplayMonitors(
+            None,
+            None,
+            Some(collect),
+            LPARAM(&mut monitors as *mut Vec<Monitor> as isize),
+        );
+    }
+    monitors
+}
+
+// The panel expects the engine's screen points (primary origin, per-monitor scale); see core::layout.
 pub(crate) fn window_anchor_logical(hwnd: HWND) -> Option<[f32; 4]> {
     let mut rect = RECT::default();
     if unsafe { GetWindowRect(hwnd, &mut rect) }.is_err() {
         return None;
     }
-    let dpi = unsafe { GetDpiForWindow(hwnd) };
-    let scale = if dpi == 0 { 1.0 } else { dpi as f32 / 96.0 };
-    Some([
-        rect.left as f32 / scale,
-        rect.top as f32 / scale,
-        rect.right as f32 / scale,
-        rect.bottom as f32 / scale,
-    ])
+    let monitors = physical_monitors();
+    sysvitals_core::layout::to_logical_rect(
+        &monitors,
+        [
+            rect.left as f32,
+            rect.top as f32,
+            rect.right as f32,
+            rect.bottom as f32,
+        ],
+    )
 }
 
 fn current_exe_path() -> Option<String> {

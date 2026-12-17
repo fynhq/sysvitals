@@ -18,12 +18,13 @@ unsafe extern "system" fn unhandled_exception_filter(info: *const EXCEPTION_POIN
         addr = rec.ExceptionAddress as usize;
     }
     let module = module_name_for_address(addr as *mut std::ffi::c_void);
-    log_event(
-            "FATAL",
-            &format!(
-                "unhandled exception: 0x{code:08X} at 0x{addr:016X} in {module} — process will terminate"
-            ),
-        );
+    let line = format!(
+        "unhandled exception: 0x{code:08X} at 0x{addr:016X} in {module} — process will terminate"
+    );
+    // The faulting thread may already hold the logger lock: try without waiting, else a temp file.
+    if !sysvitals_support::log_event_try("FATAL", &line) {
+        sysvitals_support::write_panic_fallback(&std::env::temp_dir(), &line);
+    }
     1
 }
 

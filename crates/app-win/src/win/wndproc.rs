@@ -292,6 +292,29 @@ unsafe extern "system" fn sentinel_wndproc(
     if msg == WM_QUERYENDSESSION {
         return LRESULT(1);
     }
+    if msg == WM_SETTINGCHANGE {
+        // Overlays receive the same broadcast while they exist; with none alive (Explorer
+        // restarting) refresh the caches now so recreated overlays do not reuse stale values.
+        if relevant_setting_change(lparam) && OVERLAYS.with(|slot| slot.borrow().is_empty()) {
+            let old_light = LIGHT_THEME.load(Ordering::Relaxed);
+            let old_hc = HIGH_CONTRAST.load(Ordering::Relaxed);
+            refresh_theme();
+            let new_light = LIGHT_THEME.load(Ordering::Relaxed);
+            let new_hc = HIGH_CONTRAST.load(Ordering::Relaxed);
+            if old_light != new_light {
+                log_event("INFO", &format!("theme changed: light={}", new_light == 1));
+            }
+            if old_hc != new_hc {
+                log_event(
+                    "INFO",
+                    &format!("high contrast changed: enabled={}", new_hc == 1),
+                );
+            }
+            invalidate_clock_anchor();
+            invalidate_ui_font();
+        }
+        return DefWindowProcW(hwnd, msg, wparam, lparam);
+    }
     if msg == WM_POWERBROADCAST {
         let event = wparam.0 as u32;
         if event == PBT_APMRESUMEAUTOMATIC || event == PBT_APMRESUMESUSPEND {
