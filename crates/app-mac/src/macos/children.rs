@@ -1,7 +1,7 @@
 //! Panel child launch, readiness markers, and teardown; decisions come from support::child_policy.
 
 use super::*;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use sysvitals_core::cli::AnchorRect;
 use sysvitals_support::{
