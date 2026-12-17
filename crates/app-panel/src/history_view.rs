@@ -13,7 +13,7 @@ use sysvitals_core::config_watch::ConfigWatcher;
 use sysvitals_core::format::format_percent;
 use sysvitals_core::i18n::{t, Language};
 use sysvitals_core::store::{floor_to_grid, Bucket, Store};
-use sysvitals_support::{log_event, poll_config, ConfigEvent};
+use sysvitals_support::{log_event, log_sanitize_issues, poll_config, ConfigEvent};
 
 use crate::chart::{
     axis_labels, build_csv, data_runs, fit_axis_labels, fmt_date_time, format_ts_full,
@@ -26,6 +26,9 @@ use crate::theme::{self, fg, text_secondary as dim, text_tertiary as faint, CONT
 use crate::widget::{choice, divider, layout_direction, segmented_track, FocusRing};
 
 const POPUP_RADIUS: f32 = 12.0;
+const POPUP_PADDING: f32 = 16.0;
+const PLOT_LEFT_INSET: f32 = 32.0;
+const PLOT_RIGHT_INSET: f32 = 4.0;
 
 fn open_store_for_read(path: &std::path::Path) -> Result<Store, String> {
     let has_db = path
@@ -58,6 +61,7 @@ struct HistoryInner {
     data_error_logged: Cell<bool>,
     first_data_logged: Cell<bool>,
     config_watcher: RefCell<ConfigWatcher>,
+    plot_width: f32,
     rev: Signal<u64>,
     copied: Signal<bool>,
     copy_failed: Signal<bool>,
@@ -102,7 +106,8 @@ impl HistoryInner {
         };
         match event {
             ConfigEvent::Unchanged | ConfigEvent::Failed => false,
-            ConfigEvent::Loaded { config, .. } => {
+            ConfigEvent::Loaded { config, issues, .. } => {
+                log_sanitize_issues("history: config repair", &issues);
                 let changed = self.lang.get_untracked() != config.display.language;
                 self.lang.set(config.display.language);
                 changed
@@ -291,13 +296,17 @@ fn tooltip_card_class() -> &'static str {
     }
 }
 
-fn chart_ticks(labels: &[(f32, String)], max_index: f64) -> (Vec<f64>, Rc<Vec<(f64, String)>>) {
+fn chart_ticks(
+    labels: &[(f32, String)],
+    max_index: f64,
+    plot_width: f32,
+) -> (Vec<f64>, Rc<Vec<(f64, String)>>) {
     let css = format!("{AXIS_LABEL_SIZE}px {}", theme::font_family_css());
     let widths: Vec<f32> = labels
         .iter()
         .map(|(_, text)| measure_text(&css, text).0)
         .collect();
-    let anchors: Vec<f32> = labels.iter().map(|(frac, _)| frac * 1000.0).collect();
+    let anchors: Vec<f32> = labels.iter().map(|(frac, _)| frac * plot_width).collect();
     let kept = fit_axis_labels(&anchors, &widths, AXIS_LABEL_GAP);
     let mut ticks = Vec::new();
     let mut texts = Vec::new();
@@ -400,11 +409,12 @@ fn history_body(inner: Rc<HistoryInner>, hover: Signal<Option<u32>>) -> AnyEleme
                 ),
         );
     if let Some(note) = latest_note {
+        let note_lang = lang_sig;
         legend = legend.child(
             text(note)
                 .text_size(px(theme::CAPTION_SIZE))
                 .text_color(faint)
-                .label(move || SharedString::from("latest")),
+                .label(move || SharedString::from(t(note_lang.get(), "chart.latest"))),
         );
     }
 
@@ -429,8 +439,8 @@ fn history_body(inner: Rc<HistoryInner>, hover: Signal<Option<u32>>) -> AnyEleme
         .w_full()
         .relative()
         .flex_col()
-        .pl(px(32.0))
-        .pr(px(4.0))
+        .pl(px(PLOT_LEFT_INSET))
+        .pr(px(PLOT_RIGHT_INSET))
         .pb(px(24.0));
     if loaded_query.is_some() && !pts.is_empty() {
         let n = pts.len();
@@ -446,7 +456,7 @@ fn history_body(inner: Rc<HistoryInner>, hover: Signal<Option<u32>>) -> AnyEleme
             .map(|k| Y_AXIS_MAX - (Y_AXIS_MAX - Y_AXIS_MIN) * k as f64 / (Y_TICK_COUNT - 1) as f64)
             .collect();
         let labels = inner.axis_labels();
-        let (x_ticks, x_texts) = chart_ticks(&labels, max_index);
+        let (x_ticks, x_texts) = chart_ticks(&labels, max_index, inner.plot_width);
         let x_texts_fmt = Rc::clone(&x_texts);
         let hover_pts = Rc::new(pts.clone());
         let hover_pts_line = Rc::clone(&hover_pts);
@@ -669,7 +679,7 @@ fn history_body(inner: Rc<HistoryInner>, hover: Signal<Option<u32>>) -> AnyEleme
         .into_element()
 }
 
-pub(crate) fn history_view(lang: Signal<Language>) -> impl IntoElement {
+pub(crate) fn history_view(lang: Signal<Language>, popup_width: f32) -> impl IntoElement {
     let inner = Rc::new(HistoryInner {
         lang,
         range: signal(TimeRange::Min5),
@@ -684,6 +694,8 @@ pub(crate) fn history_view(lang: Signal<Language>) -> impl IntoElement {
         data_error_logged: Cell::new(false),
         first_data_logged: Cell::new(false),
         config_watcher: RefCell::new(ConfigWatcher::new().without_retry()),
+        plot_width: (popup_width - 2.0 * POPUP_PADDING - PLOT_LEFT_INSET - PLOT_RIGHT_INSET)
+            .max(1.0),
         rev: signal(0u64),
         copied: signal(false),
         copy_failed: signal(false),
@@ -868,7 +880,7 @@ pub(crate) fn history_view(lang: Signal<Language>) -> impl IntoElement {
         .size_full()
         .flex_col()
         .direction(move || layout_direction(lang_sig.get()))
-        .p(px(16.0))
+        .p(px(POPUP_PADDING))
         .gap(px(8.0))
         .when(theme::IS_MACOS, |v| {
             v.rounded(px(POPUP_RADIUS))

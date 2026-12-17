@@ -105,7 +105,7 @@ pub(crate) fn history_placement(anchor: Option<&AnchorRect>, displays: &[Display
     let work_w = work.size.width.0;
     let work_h = work.size.height.0;
     let width = POPUP_WIDTH.min((work_w - 2.0 * POPUP_GAP).max(1.0));
-    let height = POPUP_HEIGHT.min((work_h - 2.0 * POPUP_GAP).max(200.0));
+    let height = POPUP_HEIGHT.min((work_h - 2.0 * POPUP_GAP).max(1.0));
     let anchor_rect = Rect::new(anchor.left, anchor.top, anchor.right, anchor.bottom);
     let (x, y) = anchor_origin(anchor_rect, width, height, rect_of(&work), POPUP_GAP);
     Placement {

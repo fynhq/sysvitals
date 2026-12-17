@@ -14,7 +14,7 @@ use nsh_core::element::desktop::{
 use nsh_core::geometry::{px, size};
 use nsh_core::prelude::*;
 
-use sysvitals_core::config::{ALLOWED_INTERVAL_MS, ALLOWED_LEFT_MARGIN_PX, MAX_PREFIX_CHARS};
+use sysvitals_core::config::{sanitize_prefix_value, ALLOWED_INTERVAL_MS, ALLOWED_LEFT_MARGIN_PX};
 use sysvitals_core::i18n::t;
 use sysvitals_core::{Anchor, Config, Language, Theme};
 use sysvitals_support::{
@@ -236,7 +236,7 @@ impl Core {
 
     pub(crate) fn commit_prefix(&self, field: Signal<String>) {
         let current = field.get_untracked();
-        let cleaned: String = current.chars().take(MAX_PREFIX_CHARS).collect();
+        let cleaned = sanitize_prefix_value(&current);
         if cleaned != current {
             field.set(cleaned);
         }
@@ -252,6 +252,7 @@ impl Core {
 
 pub(crate) fn start() {
     install_panic_hook();
+    crate::mark_started();
     let started = Instant::now();
     if !host::hold_instance(INSTANCE_LOCK_NAME, "settings") {
         return;
@@ -384,7 +385,7 @@ fn start_request_loop(core: Rc<Core>, slot: Rc<RefCell<Option<PanelSlot>>>) {
         let request_started = Instant::now();
         let displays_now = displays();
         let placement = placement::settings_placement(request.anchor.as_ref(), &displays_now);
-        let existing = slot.borrow().clone().filter(|w| w.r.state().is_some());
+        let existing = slot.borrow().clone();
         match existing {
             Some(current) => {
                 let same_monitor =
@@ -483,7 +484,12 @@ fn open_settings_window(
         .attributes(attrs)
         .on_close_press(move |_reason: CloseReason| {
             core_close.save();
-            let current = slot_close.borrow().as_ref().map(|w| w.r.clone());
+            // An older window being replaced during a cross-display move must not close its successor.
+            let current = slot_close
+                .borrow()
+                .as_ref()
+                .filter(|w| w.gen == gen)
+                .map(|w| w.r.clone());
             if let Some(current) = current {
                 current.close();
             }
@@ -524,31 +530,5 @@ fn open_settings_window(
         gen,
     });
     opened.focus();
-    #[cfg(windows)]
-    spawn_hide_caption_icon(opened.clone());
     Some(opened)
-}
-
-#[cfg(windows)]
-fn spawn_hide_caption_icon(win: WindowRef) {
-    spawn(async move {
-        let deadline = Instant::now() + Duration::from_secs(4);
-        let mut removed = false;
-        while Instant::now() < deadline {
-            if win.state().is_some() {
-                removed = run_on_main_thread(platform::hide_settings_caption_icon)
-                    .await
-                    .unwrap_or(false);
-                if removed {
-                    break;
-                }
-            }
-            timer(Duration::from_millis(30)).await;
-        }
-        if removed {
-            log_event("INFO", "settings: caption icon removed");
-        } else {
-            log_event("WARN", "settings: caption icon not removed");
-        }
-    });
 }

@@ -133,35 +133,6 @@ pub(crate) fn start() {
 
     start_request_loop(Rc::clone(&host));
 
-    #[cfg(windows)]
-    if resident {
-        let host_idle = Rc::clone(&host);
-        let idle_since: Cell<Option<Instant>> = Cell::new(None);
-        let idle_handled = Cell::new(false);
-        set_interval(Duration::from_millis(PANEL_REQUEST_POLL_MS), move || {
-            let empty = !host_idle
-                .slot
-                .borrow()
-                .as_ref()
-                .is_some_and(|w| w.r.state().is_some());
-            if !empty {
-                idle_since.set(None);
-                idle_handled.set(false);
-                return;
-            }
-            let since = idle_since.get().unwrap_or_else(|| {
-                let now = Instant::now();
-                idle_since.set(Some(now));
-                now
-            });
-            if !idle_handled.get() && since.elapsed() >= Duration::from_secs(2) {
-                platform::trim_working_set();
-                idle_handled.set(true);
-                log_event("INFO", "history: resident host trimmed its working set");
-            }
-        });
-    }
-
     let ready_quit = if resident { None } else { ready_file };
     on_app_quit(move || {
         if let Some(path) = &ready_quit {
@@ -172,78 +143,110 @@ pub(crate) fn start() {
 }
 
 fn start_request_loop(host: Rc<Host>) {
+    #[cfg(windows)]
+    let idle = host
+        .resident
+        .then(|| (Cell::new(None::<Instant>), Cell::new(false)));
     set_interval(Duration::from_millis(PANEL_REQUEST_POLL_MS), move || {
-        let request = match take_panel_request(PANEL_HISTORY) {
-            Ok(Some(request)) => request,
-            Ok(None) => return,
-            Err(error) => {
-                log_event("WARN", &format!("history: {error}"));
-                return;
-            }
-        };
-        let age_ms = unix_ms().saturating_sub(request.requested_at_ms);
-        log_event(
-            "INFO",
-            &format!("history: panel request reached the host {age_ms}ms after the click"),
-        );
-        if request.is_stale(PANEL_REQUEST_MAX_AGE_MS) {
-            log_event("INFO", "history: stale panel request ignored");
+        #[cfg(windows)]
+        if let Some((idle_since, idle_handled)) = &idle {
+            trim_idle_working_set(&host, idle_since, idle_handled);
+        }
+        handle_panel_request(&host);
+    });
+}
+
+// A resident host with no visible window trims its working set once per idle stretch.
+#[cfg(windows)]
+fn trim_idle_working_set(
+    host: &Host,
+    idle_since: &Cell<Option<Instant>>,
+    idle_handled: &Cell<bool>,
+) {
+    let empty = !host
+        .slot
+        .borrow()
+        .as_ref()
+        .is_some_and(|w| w.r.state().is_some());
+    if !empty {
+        idle_since.set(None);
+        idle_handled.set(false);
+        return;
+    }
+    let since = idle_since.get().unwrap_or_else(|| {
+        let now = Instant::now();
+        idle_since.set(Some(now));
+        now
+    });
+    if !idle_handled.get() && since.elapsed() >= Duration::from_secs(2) {
+        platform::trim_working_set();
+        idle_handled.set(true);
+        log_event("INFO", "history: resident host trimmed its working set");
+    }
+}
+
+fn handle_panel_request(host: &Rc<Host>) {
+    let request = match take_panel_request(PANEL_HISTORY) {
+        Ok(Some(request)) => request,
+        Ok(None) => return,
+        Err(error) => {
+            log_event("WARN", &format!("history: {error}"));
             return;
         }
-        let request_started = Instant::now();
-        let displays_now = displays();
-        let placement = placement::history_placement(request.anchor.as_ref(), &displays_now);
-        let current = {
-            let mut guard = host.slot.borrow_mut();
-            if guard.as_ref().is_some_and(|w| w.r.state().is_none()) {
-                *guard = None;
-            }
-            guard.clone()
-        };
-        match current {
-            Some(existing) => {
-                let same_monitor =
-                    placement.display.is_none() || existing.display == placement.display;
-                match resolve_panel_target(request.action, same_monitor, true) {
-                    PanelTarget::Close => {
-                        existing.r.close();
-                        log_event("INFO", "history: window closed by indicator");
-                    }
-                    PanelTarget::Focus => {
-                        existing.r.focus();
-                    }
-                    target => {
-                        log_event(
-                            "INFO",
-                            &format!(
-                                "history: moving the popup to the requested display ({target:?})"
-                            ),
-                        );
-                        if open_history_window(&host, placement, request_started).is_some() {
-                            existing.r.close();
-                        } else {
-                            log_event(
-                                "WARN",
-                                "history: keeping the existing popup; open on the requested display failed",
-                            );
-                        }
-                    }
+    };
+    let age_ms = unix_ms().saturating_sub(request.requested_at_ms);
+    log_event(
+        "INFO",
+        &format!("history: panel request reached the host {age_ms}ms after the click"),
+    );
+    if request.is_stale(PANEL_REQUEST_MAX_AGE_MS) {
+        log_event("INFO", "history: stale panel request ignored");
+        return;
+    }
+    let request_started = Instant::now();
+    let displays_now = displays();
+    let placement = placement::history_placement(request.anchor.as_ref(), &displays_now);
+    let current = host.slot.borrow().clone();
+    match current {
+        Some(existing) => {
+            let same_monitor = placement.display.is_none() || existing.display == placement.display;
+            match resolve_panel_target(request.action, same_monitor, true) {
+                PanelTarget::Close => {
+                    existing.r.close();
+                    log_event("INFO", "history: window closed by indicator");
                 }
-            }
-            None => {
-                let ok = open_history_window(&host, placement, request_started).is_some();
-                if !ok {
+                PanelTarget::Focus => {
+                    existing.r.focus();
+                }
+                target => {
                     log_event(
-                        "WARN",
-                        "history: panel request failed: open_history_window returned no window",
+                        "INFO",
+                        &format!("history: moving the popup to the requested display ({target:?})"),
                     );
-                    if !host.resident {
-                        quit();
+                    if open_history_window(host, placement, request_started).is_some() {
+                        existing.r.close();
+                    } else {
+                        log_event(
+                            "WARN",
+                            "history: keeping the existing popup; open on the requested display failed",
+                        );
                     }
                 }
             }
         }
-    });
+        None => {
+            let ok = open_history_window(host, placement, request_started).is_some();
+            if !ok {
+                log_event(
+                    "WARN",
+                    "history: panel request failed: open_history_window returned no window",
+                );
+                if !host.resident {
+                    quit();
+                }
+            }
+        }
+    }
 }
 
 fn open_history_window(
@@ -286,6 +289,8 @@ fn open_history_window(
     let title_lang = host.lang;
     let slot_open = Rc::clone(&host.slot);
     let lang_for_content = host.lang;
+    // The chart's axis labels are fitted against the plot width, derived from the popup width.
+    let width_for_content = placement.width;
     let mut builder = window()
         .id(format!("history-{gen}"))
         .kind(if anchored {
@@ -315,7 +320,7 @@ fn open_history_window(
                 }
             }
         })
-        .content(move || history_view(lang_for_content));
+        .content(move || history_view(lang_for_content, width_for_content));
     if let Some(display) = placement.display {
         builder = builder.display(display);
     }
@@ -364,7 +369,9 @@ fn spawn_history_activation(win: WindowRef) {
             } else if seen_open {
                 return;
             }
-            if hwnd.is_none() {
+            // Resolve the handle only once this window exists, so a popup being replaced is never
+            // mistaken for its predecessor.
+            if seen_open && hwnd.is_none() {
                 hwnd = run_on_main_thread(platform::history_hwnd)
                     .await
                     .ok()

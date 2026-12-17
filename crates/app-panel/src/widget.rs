@@ -182,14 +182,14 @@ fn card_head(icon: Svg, label: impl IntoReactive<SharedString>) -> impl IntoElem
             icon.w(px(icon_size))
                 .h(px(icon_size))
                 .flex_shrink_0()
-                .text_color(move || nsh_base::theme().foreground),
+                .text_color(theme::fg()),
         )
         .child(
             text(label)
                 .number_of_lines(1)
                 .text_overflow(nsh_core::EllipsizeMode::Tail)
                 .text_size(px(theme::BODY_SIZE))
-                .text_color(move || nsh_base::theme().foreground),
+                .text_color(theme::fg()),
         )
 }
 

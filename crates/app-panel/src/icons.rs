@@ -3,26 +3,27 @@
 use nsh_core::element::ImageSrc;
 use nsh_core::prelude::*;
 
-fn icon_svg(body: &str) -> Svg {
-    let markup = format!(
-        "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"24\" height=\"24\" viewBox=\"0 0 24 24\" \
-         fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" \
-         stroke-linejoin=\"round\">{body}</svg>"
-    );
-    svg(ImageSrc::svg_markup(&markup))
-        .w(px(16.0))
-        .h(px(16.0))
-        .flex_shrink_0()
-}
-
 macro_rules! icons {
     ($( $name:ident => $body:expr ),* $(,)?) => {
         $(
             pub fn $name() -> Svg {
-                icon_svg($body)
+                static SOURCE: std::sync::OnceLock<ImageSrc> = std::sync::OnceLock::new();
+                icon_svg(SOURCE.get_or_init(|| ImageSrc::svg_markup(&icon_markup($body))).clone())
             }
         )*
     };
+}
+
+fn icon_markup(body: &str) -> String {
+    format!(
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"24\" height=\"24\" viewBox=\"0 0 24 24\" \
+         fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" \
+         stroke-linejoin=\"round\">{body}</svg>"
+    )
+}
+
+fn icon_svg(source: ImageSrc) -> Svg {
+    svg(source).w(px(16.0)).h(px(16.0)).flex_shrink_0()
 }
 
 icons! {

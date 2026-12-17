@@ -83,17 +83,7 @@ pub fn fg() -> AdaptiveColor {
 }
 
 pub fn card_bg() -> AdaptiveColor {
-    #[cfg(target_os = "macos")]
-    {
-        AdaptiveColor::new(hsla(0.0, 0.0, 1.0, 0.82), hsla(0.0, 0.0, 1.0, 0.10))
-    }
-    #[cfg(not(target_os = "macos"))]
-    {
-        AdaptiveColor::new(
-            hsla(0.0, 0.0, 1.0, 179.0 / 255.0),
-            hsla(0.0, 0.0, 1.0, 13.0 / 255.0),
-        )
-    }
+    nsh_base::theme().card
 }
 
 pub fn card_border() -> Option<AdaptiveColor> {
@@ -111,14 +101,7 @@ pub fn card_border() -> Option<AdaptiveColor> {
 }
 
 pub fn text_secondary() -> AdaptiveColor {
-    if IS_MACOS {
-        AdaptiveColor::new(hsla(0.0, 0.0, 0.0, 0.50), hsla(0.0, 0.0, 1.0, 0.55))
-    } else {
-        AdaptiveColor::new(
-            hsla(0.0, 0.0, 0.0, 158.0 / 255.0),
-            hsla(0.0, 0.0, 1.0, 197.0 / 255.0),
-        )
-    }
+    nsh_base::theme().muted_foreground
 }
 
 pub fn text_tertiary() -> AdaptiveColor {
@@ -254,14 +237,7 @@ pub fn control_alt_fill_quarternary() -> AdaptiveColor {
 }
 
 pub fn subtle_fill_secondary() -> AdaptiveColor {
-    if IS_MACOS {
-        AdaptiveColor::new(hsla(0.0, 0.0, 0.0, 0.06), hsla(0.0, 0.0, 1.0, 0.08))
-    } else {
-        AdaptiveColor::new(
-            hsla(0.0, 0.0, 0.0, 9.0 / 255.0),
-            hsla(0.0, 0.0, 1.0, 15.0 / 255.0),
-        )
-    }
+    nsh_base::theme().accent
 }
 
 pub fn subtle_fill_tertiary() -> AdaptiveColor {
@@ -606,6 +582,14 @@ fn theme_json(palette: &AccentPalette) -> String {
                 "\"accent\": \"rgba(0, 0, 0, 0.06)\"",
             )
             .replace(
+                "\"card\": \"rgba(255, 255, 255, 0.702)\"",
+                "\"card\": \"rgba(255, 255, 255, 0.82)\"",
+            )
+            .replace(
+                "\"muted-foreground\": \"rgba(0, 0, 0, 0.62)\"",
+                "\"muted-foreground\": \"rgba(0, 0, 0, 0.5)\"",
+            )
+            .replace(
                 "\"destructive\": \"#c42b1c\"",
                 "\"destructive\": \"#ff3b30\"",
             );
@@ -631,6 +615,14 @@ fn theme_json(palette: &AccentPalette) -> String {
             .replace(
                 "\"accent\": \"rgba(255, 255, 255, 0.059)\"",
                 "\"accent\": \"rgba(255, 255, 255, 0.08)\"",
+            )
+            .replace(
+                "\"card\": \"rgba(255, 255, 255, 0.051)\"",
+                "\"card\": \"rgba(255, 255, 255, 0.10)\"",
+            )
+            .replace(
+                "\"muted-foreground\": \"rgba(255, 255, 255, 0.773)\"",
+                "\"muted-foreground\": \"rgba(255, 255, 255, 0.55)\"",
             )
             .replace(
                 "\"destructive\": \"#ff99a4\"",
@@ -760,6 +752,8 @@ mod tests {
             "\"popover-foreground\": \"rgba(0, 0, 0, 0.894)\"",
             "\"accent-foreground\": \"rgba(0, 0, 0, 0.894)\"",
             "\"accent\": \"rgba(0, 0, 0, 0.035)\"",
+            "\"card\": \"rgba(255, 255, 255, 0.702)\"",
+            "\"muted-foreground\": \"rgba(0, 0, 0, 0.62)\"",
             "\"destructive\": \"#c42b1c\"",
             "\"background\": \"#202020\"",
             "\"foreground\": \"#ffffff\"",
@@ -768,6 +762,8 @@ mod tests {
             "\"popover-foreground\": \"#ffffff\"",
             "\"accent-foreground\": \"#ffffff\"",
             "\"accent\": \"rgba(255, 255, 255, 0.059)\"",
+            "\"card\": \"rgba(255, 255, 255, 0.051)\"",
+            "\"muted-foreground\": \"rgba(255, 255, 255, 0.773)\"",
             "\"destructive\": \"#ff99a4\"",
         ] {
             assert!(

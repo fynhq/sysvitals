@@ -51,7 +51,6 @@ fn section_title(icon: Svg, label: impl IntoReactive<SharedString>) -> impl Into
             text(label)
                 .role(AccessibilityRole::Header)
                 .text_size(px(theme::BODY_SIZE))
-                .font_weight(FontWeight::SEMIBOLD)
                 .text_color(fg),
         )
 }
@@ -246,6 +245,7 @@ fn prefix_card(
                         .on_blur(move || {
                             blur_core.commit_prefix(field);
                         })
+                        .label(move || SharedString::from(t(form.lang.get(), label_key)))
                         .placeholder(placeholder)
                         .placeholder_color(move || color(faint()))
                         .text_size(px(theme::BODY_SIZE))
@@ -703,7 +703,14 @@ pub(crate) fn settings_view(core: &Rc<Core>) -> impl IntoElement {
                         .role(AccessibilityRole::Link)
                         .accessibility_label(version_label.clone())
                         .on_press(|| {
-                            let _answer = open_url(REPO_URL);
+                            spawn(async move {
+                                if !open_url(REPO_URL).await {
+                                    log_event(
+                                        "WARN",
+                                        "settings: could not open the repository link",
+                                    );
+                                }
+                            });
                         })
                         .h(px(theme::CONTROL_HEIGHT))
                         .px(px(12.0))
