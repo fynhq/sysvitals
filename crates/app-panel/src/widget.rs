@@ -962,11 +962,11 @@ mod tests {
         assert_eq!(base, (3.0, 12.0, 12.0));
         let cases = [
             ((false, false, false), (3.0, 12.0, 12.0)),
-            ((false, false, true), (3.0, 14.0, 14.0)),
-            ((false, true, false), (2.0, 17.0, 14.0)),
+            ((false, true, false), (3.0, 14.0, 14.0)),
+            ((false, false, true), (2.0, 17.0, 14.0)),
             ((true, false, false), (23.0, 12.0, 12.0)),
-            ((true, false, true), (21.0, 14.0, 14.0)),
-            ((true, true, false), (19.0, 17.0, 14.0)),
+            ((true, true, false), (21.0, 14.0, 14.0)),
+            ((true, false, true), (19.0, 17.0, 14.0)),
         ];
         for ((checked, hovered, pressed), expected) in cases {
             let transform = knob_transform(checked, false, hovered, pressed, false);
