@@ -32,6 +32,14 @@ pub enum Theme {
     Dark,
 }
 
+impl Theme {
+    pub(crate) const CODES: [&str; 3] = ["auto", "light", "dark"];
+}
+
+impl Anchor {
+    pub(crate) const CODES: [&str; 2] = ["right", "left"];
+}
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Snapshot {
     pub ts: i64,
@@ -85,6 +93,20 @@ mod tests {
         assert_eq!(t, Theme::Dark);
         let m: Metric = serde_json_free(r#" "up" "#);
         assert_eq!(m, Metric::Up);
+    }
+
+    #[test]
+    fn enum_codes_match_serialized_names() {
+        for (index, code) in Theme::CODES.iter().enumerate() {
+            let theme = [Theme::Auto, Theme::Light, Theme::Dark][index];
+            let value = toml::Value::try_from(theme).unwrap();
+            assert_eq!(value.as_str(), Some(*code));
+        }
+        for (index, code) in Anchor::CODES.iter().enumerate() {
+            let anchor = [Anchor::Right, Anchor::Left][index];
+            let value = toml::Value::try_from(anchor).unwrap();
+            assert_eq!(value.as_str(), Some(*code));
+        }
     }
 
     fn serde_json_free<T: serde::de::DeserializeOwned>(s: &str) -> T {

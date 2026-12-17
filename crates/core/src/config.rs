@@ -267,14 +267,14 @@ impl Config {
         repair_enum(
             &mut value,
             ("display", "theme"),
-            &["auto", "light", "dark"],
+            &crate::model::Theme::CODES,
             "display.theme",
             &mut issues,
         );
         repair_enum(
             &mut value,
             ("windows", "anchor"),
-            &["right", "left"],
+            &crate::model::Anchor::CODES,
             "windows.anchor",
             &mut issues,
         );
@@ -441,29 +441,41 @@ fn remove_orphan_tmp_files(path: &std::path::Path, own_tmp: &std::path::Path) {
 
 fn sanitize_prefix(value: &mut String) -> Option<String> {
     let original = value.clone();
+    let cleaned = sanitize_prefix_value(&original);
+    if cleaned == original {
+        return None;
+    }
+    let mut reasons: Vec<String> = Vec::new();
     let filtered: String = original.chars().filter(|c| !c.is_control()).collect();
+    if filtered != original {
+        reasons.push("control characters removed".to_string());
+    }
     let mut collapsed = filtered.clone();
     while collapsed.contains("  ") {
         collapsed = collapsed.replace("  ", " ");
     }
     let trimmed = collapsed.trim();
-    let taken: String = trimmed.chars().take(MAX_PREFIX_CHARS).collect();
-    let cleaned = taken.trim().to_string();
-    if cleaned == original {
-        return None;
-    }
-    let mut reasons: Vec<String> = Vec::new();
-    if filtered != original {
-        reasons.push("control characters removed".to_string());
-    }
     if collapsed != filtered || trimmed != collapsed {
         reasons.push("whitespace normalized".to_string());
     }
+    let taken: String = trimmed.chars().take(MAX_PREFIX_CHARS).collect();
     if taken.chars().count() < trimmed.chars().count() {
         reasons.push(format!("truncated to {MAX_PREFIX_CHARS} characters"));
     }
     *value = cleaned;
     Some(reasons.join(", "))
+}
+
+// The single cleaning rule for prefix input, shared by config sanitize and the settings field.
+pub fn sanitize_prefix_value(value: &str) -> String {
+    let filtered: String = value.chars().filter(|c| !c.is_control()).collect();
+    let mut collapsed = filtered;
+    while collapsed.contains("  ") {
+        collapsed = collapsed.replace("  ", " ");
+    }
+    let trimmed = collapsed.trim();
+    let taken: String = trimmed.chars().take(MAX_PREFIX_CHARS).collect();
+    taken.trim().to_string()
 }
 
 fn dir_join(parent: Option<&std::path::Path>, name: &str) -> PathBuf {
@@ -561,6 +573,25 @@ mod tests {
         c.display.prefix.down = "".to_string();
         assert!(c.sanitize().is_empty());
         assert_eq!(c.display.prefix.down, "");
+    }
+
+    #[test]
+    fn prefix_value_cleaning_collapses_trims_and_truncates() {
+        assert_eq!(sanitize_prefix_value("AB CD  EF"), "AB CD EF");
+        assert_eq!(sanitize_prefix_value("AB CD   EFG"), "AB CD EF");
+        assert_eq!(sanitize_prefix_value("  CPU:\u{7}  "), "CPU:");
+        assert_eq!(sanitize_prefix_value("TOOLONGPREFIX"), "TOOLONGP");
+        assert_eq!(sanitize_prefix_value(""), "");
+        for raw in ["AB CD  EF", "  CPU:\u{7}  ", "TOOLONGPREFIX", ""] {
+            let mut cfg = Config::default();
+            cfg.display.prefix.cpu = raw.to_string();
+            cfg.sanitize();
+            assert_eq!(
+                cfg.display.prefix.cpu,
+                sanitize_prefix_value(raw),
+                "{raw:?}"
+            );
+        }
     }
 
     #[test]

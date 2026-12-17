@@ -39,23 +39,29 @@ impl Language {
     pub(crate) const CODES: [&str; 10] =
         ["en", "zh", "ru", "es", "ja", "ko", "fr", "pt", "de", "ar"];
 
+    const LABELS: [&str; 10] = [
+        "English",
+        "中文",
+        "Русский",
+        "Español",
+        "日本語",
+        "한국어",
+        "Français",
+        "Português",
+        "Deutsch",
+        "العربية",
+    ];
+
+    fn index(self) -> usize {
+        Self::ALL.iter().position(|item| *item == self).unwrap_or(0)
+    }
+
     pub fn is_rtl(self) -> bool {
         matches!(self, Language::Ar)
     }
 
     pub fn label(self) -> &'static str {
-        match self {
-            Language::En => "English",
-            Language::Zh => "中文",
-            Language::Ru => "Русский",
-            Language::Es => "Español",
-            Language::Ja => "日本語",
-            Language::Ko => "한국어",
-            Language::Fr => "Français",
-            Language::Pt => "Português",
-            Language::De => "Deutsch",
-            Language::Ar => "العربية",
-        }
+        Self::LABELS[self.index()]
     }
 
     pub(crate) fn from_locale(tag: &str) -> Language {
@@ -64,22 +70,11 @@ impl Language {
             .next()
             .unwrap_or_default()
             .to_ascii_lowercase();
-        match primary.as_str() {
-            "zh" => Language::Zh,
-            "ru" => Language::Ru,
-            "es" => Language::Es,
-            "ja" => Language::Ja,
-            "ko" => Language::Ko,
-            "fr" => Language::Fr,
-            "pt" => Language::Pt,
-            "de" => Language::De,
-            "ar" => Language::Ar,
-            _ => Language::En,
-        }
+        Self::from_code(&primary).unwrap_or(Language::En)
     }
 
     pub fn code(self) -> &'static str {
-        Self::CODES[Self::ALL.iter().position(|item| *item == self).unwrap_or(0)]
+        Self::CODES[self.index()]
     }
 
     pub fn from_code(code: &str) -> Option<Language> {
@@ -93,30 +88,24 @@ impl Language {
     }
 
     fn strings(self) -> &'static HashMap<&'static str, &'static str> {
-        static EN: OnceLock<HashMap<&'static str, &'static str>> = OnceLock::new();
-        static ZH: OnceLock<HashMap<&'static str, &'static str>> = OnceLock::new();
-        static RU: OnceLock<HashMap<&'static str, &'static str>> = OnceLock::new();
-        static ES: OnceLock<HashMap<&'static str, &'static str>> = OnceLock::new();
-        static JA: OnceLock<HashMap<&'static str, &'static str>> = OnceLock::new();
-        static KO: OnceLock<HashMap<&'static str, &'static str>> = OnceLock::new();
-        static FR: OnceLock<HashMap<&'static str, &'static str>> = OnceLock::new();
-        static PT: OnceLock<HashMap<&'static str, &'static str>> = OnceLock::new();
-        static DE: OnceLock<HashMap<&'static str, &'static str>> = OnceLock::new();
-        static AR: OnceLock<HashMap<&'static str, &'static str>> = OnceLock::new();
-        match self {
-            Language::En => EN.get_or_init(|| parse(include_str!("../locales/en.conf"))),
-            Language::Zh => ZH.get_or_init(|| parse(include_str!("../locales/zh.conf"))),
-            Language::Ru => RU.get_or_init(|| parse(include_str!("../locales/ru.conf"))),
-            Language::Es => ES.get_or_init(|| parse(include_str!("../locales/es.conf"))),
-            Language::Ja => JA.get_or_init(|| parse(include_str!("../locales/ja.conf"))),
-            Language::Ko => KO.get_or_init(|| parse(include_str!("../locales/ko.conf"))),
-            Language::Fr => FR.get_or_init(|| parse(include_str!("../locales/fr.conf"))),
-            Language::Pt => PT.get_or_init(|| parse(include_str!("../locales/pt.conf"))),
-            Language::De => DE.get_or_init(|| parse(include_str!("../locales/de.conf"))),
-            Language::Ar => AR.get_or_init(|| parse(include_str!("../locales/ar.conf"))),
-        }
+        static MAPS: OnceLock<Vec<HashMap<&'static str, &'static str>>> = OnceLock::new();
+        &MAPS.get_or_init(|| SOURCES.iter().map(|source| parse(source)).collect())[self.index()]
     }
 }
+
+// One locale source per Language::ALL entry, in the same order.
+const SOURCES: [&str; 10] = [
+    include_str!("../locales/en.conf"),
+    include_str!("../locales/zh.conf"),
+    include_str!("../locales/ru.conf"),
+    include_str!("../locales/es.conf"),
+    include_str!("../locales/ja.conf"),
+    include_str!("../locales/ko.conf"),
+    include_str!("../locales/fr.conf"),
+    include_str!("../locales/pt.conf"),
+    include_str!("../locales/de.conf"),
+    include_str!("../locales/ar.conf"),
+];
 
 pub fn t(lang: Language, key: &str) -> &str {
     lang.strings().get(key).copied().unwrap_or(key)
@@ -242,6 +231,22 @@ mod tests {
             let index = Language::ALL.iter().position(|item| *item == lang).unwrap();
             let value = toml::Value::try_from(lang).unwrap();
             assert_eq!(value.as_str(), Some(Language::CODES[index]));
+        }
+    }
+
+    #[test]
+    fn every_language_has_its_own_locale_source() {
+        assert_eq!(Language::ALL.len(), SOURCES.len());
+        assert_eq!(
+            SOURCES[Language::Zh.index()],
+            include_str!("../locales/zh.conf")
+        );
+        assert_eq!(
+            SOURCES[Language::Ar.index()],
+            include_str!("../locales/ar.conf")
+        );
+        for source in SOURCES {
+            assert!(source.contains("settings.title="));
         }
     }
 

@@ -154,6 +154,47 @@ pub fn trim_leading_gap(query: &mut VisibleQuery, buckets: &[Bucket]) {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AxisAlign {
+    Left,
+    Center,
+    Right,
+}
+
+pub fn axis_label_align(index: usize, count: usize) -> AxisAlign {
+    if index == 0 {
+        AxisAlign::Left
+    } else if index + 1 == count {
+        AxisAlign::Right
+    } else {
+        AxisAlign::Center
+    }
+}
+
+pub fn axis_label_box(anchor: f32, width: f32, align: AxisAlign) -> (f32, f32) {
+    match align {
+        AxisAlign::Right => (anchor - width, anchor),
+        AxisAlign::Center => (anchor - width / 2.0, anchor + width / 2.0),
+        AxisAlign::Left => (anchor, anchor + width),
+    }
+}
+
+// Anchors and widths are in the same unit (pixels across the plot area), sorted by anchor.
+pub fn fit_axis_labels(anchors: &[f32], widths: &[f32], gap: f32) -> Vec<bool> {
+    debug_assert_eq!(anchors.len(), widths.len(), "one width per label");
+    let mut kept = Vec::with_capacity(anchors.len());
+    let mut last_right = f32::NEG_INFINITY;
+    for (index, (&anchor, &width)) in anchors.iter().zip(widths).enumerate() {
+        let (left, right) = axis_label_box(anchor, width, axis_label_align(index, anchors.len()));
+        let fits = left >= last_right + gap;
+        kept.push(fits);
+        if fits {
+            last_right = right;
+        }
+    }
+    kept
+}
+
 pub fn axis_labels(
     range: TimeRange,
     query: VisibleQuery,
@@ -430,6 +471,53 @@ mod tests {
         let labels = axis_labels_with_offset(TimeRange::Month1, query, &buckets, 6, |_| 0);
         assert_eq!(labels.len(), 1);
         assert_eq!(labels[0].1, "01-01");
+    }
+
+    #[test]
+    fn labels_are_dropped_instead_of_overlapping() {
+        let anchors = [0.0, 79.0, 237.0, 395.0, 553.0, 711.0];
+        let widths = [78.0, 36.0, 36.0, 36.0, 36.0, 36.0];
+        assert_eq!(
+            fit_axis_labels(&anchors, &widths, 6.0),
+            [true, false, true, true, true, true]
+        );
+    }
+
+    #[test]
+    fn a_floored_last_label_is_dropped_when_it_reaches_back() {
+        let anchors = [0.0, 300.0, 600.0, 900.0, 930.0];
+        let widths = [78.0, 36.0, 36.0, 36.0, 36.0];
+        assert_eq!(
+            fit_axis_labels(&anchors, &widths, 6.0),
+            [true, true, true, true, false]
+        );
+    }
+
+    #[test]
+    fn a_measured_gap_is_not_a_collision() {
+        let anchors = [0.0, 78.0, 200.0];
+        let widths = [40.0, 40.0, 40.0];
+        assert_eq!(fit_axis_labels(&anchors, &widths, 18.0), [true, true, true]);
+        assert!(!fit_axis_labels(&anchors, &widths, 18.1)[1]);
+    }
+
+    #[test]
+    fn a_narrow_plot_drops_the_neighbour_of_a_wide_first_label() {
+        let anchors = [0.0, 60.0, 120.0, 180.0, 240.0, 300.0];
+        let widths = [78.0, 36.0, 36.0, 36.0, 36.0, 36.0];
+        assert_eq!(
+            fit_axis_labels(&anchors, &widths, 6.0),
+            [true, false, true, true, true, true]
+        );
+    }
+
+    #[test]
+    fn label_alignment_pins_the_edges() {
+        assert_eq!(axis_label_align(0, 4), AxisAlign::Left);
+        assert_eq!(axis_label_align(1, 4), AxisAlign::Center);
+        assert_eq!(axis_label_align(2, 4), AxisAlign::Center);
+        assert_eq!(axis_label_align(3, 4), AxisAlign::Right);
+        assert_eq!(axis_label_align(0, 1), AxisAlign::Left);
     }
 
     #[test]

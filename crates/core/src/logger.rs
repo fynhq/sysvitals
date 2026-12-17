@@ -20,6 +20,15 @@ pub fn log_dir(data_dir: &Path) -> PathBuf {
     data_dir.join("logs")
 }
 
+// The (date, time) pair every log line carries, shared by every process.
+pub fn local_stamp() -> (String, String) {
+    let now = jiff::ZonedDateTime::now();
+    (
+        now.strftime("%Y-%m-%d").to_string(),
+        now.strftime("%H:%M:%S%.3f").to_string(),
+    )
+}
+
 fn process_tag() -> &'static str {
     static TAG: OnceLock<String> = OnceLock::new();
     TAG.get_or_init(|| {
@@ -69,6 +78,30 @@ pub fn log_line(data_dir: &Path, date: &str, time: &str, level: &str, message: &
     log_line_at(data_dir, date, time, level, message, Instant::now())
 }
 
+// Like `log_line`, but never waits for another thread's write; for crash paths that may hold the lock.
+pub fn try_log_line(data_dir: &Path, date: &str, time: &str, level: &str, message: &str) -> bool {
+    let Ok(mut file_guard) = LOG_FILE.try_lock() else {
+        return false;
+    };
+    let Ok(mut date_guard) = LOG_DATE.try_lock() else {
+        return false;
+    };
+    let Ok(mut retry_guard) = LOG_RETRY_AT.try_lock() else {
+        return false;
+    };
+    log_line_locked(
+        &mut file_guard,
+        &mut date_guard,
+        &mut retry_guard,
+        data_dir,
+        date,
+        time,
+        level,
+        message,
+        Instant::now(),
+    )
+}
+
 fn log_line_at(
     data_dir: &Path,
     date: &str,
@@ -80,7 +113,31 @@ fn log_line_at(
     let mut file_guard = LOG_FILE.lock().unwrap_or_else(|e| e.into_inner());
     let mut date_guard = LOG_DATE.lock().unwrap_or_else(|e| e.into_inner());
     let mut retry_guard = LOG_RETRY_AT.lock().unwrap_or_else(|e| e.into_inner());
+    log_line_locked(
+        &mut file_guard,
+        &mut date_guard,
+        &mut retry_guard,
+        data_dir,
+        date,
+        time,
+        level,
+        message,
+        now,
+    )
+}
 
+#[allow(clippy::too_many_arguments)]
+fn log_line_locked(
+    file_guard: &mut Option<File>,
+    date_guard: &mut String,
+    retry_guard: &mut Option<Instant>,
+    data_dir: &Path,
+    date: &str,
+    time: &str,
+    level: &str,
+    message: &str,
+    now: Instant,
+) -> bool {
     let rolled = *date_guard != date;
     if rolled {
         *file_guard = None;

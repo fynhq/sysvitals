@@ -117,11 +117,11 @@ fn log_component_failure(component: &str, error: &str) {
     let Ok(dir) = crate::config::data_dir() else {
         return;
     };
-    let now = jiff::ZonedDateTime::now();
+    let (date, time) = crate::logger::local_stamp();
     crate::logger::log_line(
         &dir,
-        &now.strftime("%Y-%m-%d").to_string(),
-        &now.strftime("%H:%M:%S%.3f").to_string(),
+        &date,
+        &time,
         "WARN",
         &format!("sampler {component} unavailable ({error}); affected metrics show placeholders"),
     );

@@ -61,6 +61,25 @@ pub fn join_prefix(prefix: &str, value: &str) -> String {
     }
 }
 
+// The widest value a metric's fixed slot must hold.
+pub fn reserve_value(metric: Metric) -> &'static str {
+    match metric {
+        Metric::Cpu | Metric::Mem => PERCENT_RESERVE,
+        Metric::Up | Metric::Down => RATE_RESERVE,
+    }
+}
+
+// Splits a formatted cell into its configured prefix and the value that follows it.
+pub fn split_cell(text: &str, prefix: &str) -> (String, String) {
+    let text = text.trim_end();
+    if !prefix.is_empty() {
+        if let Some(rest) = text.strip_prefix(prefix) {
+            return (prefix.to_string(), rest.trim_start().to_string());
+        }
+    }
+    (String::new(), text.to_string())
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Line {
     pub left: String,
@@ -533,5 +552,47 @@ mod tests {
         let nan = snap(f64::NAN, f64::NAN, f64::NAN, f64::NAN);
         assert_eq!(format_value_compact(Metric::Up, &nan), "--");
         assert_eq!(format_value_compact(Metric::Cpu, &nan), "--%");
+    }
+
+    #[test]
+    fn reserve_value_matches_the_metric_kind() {
+        assert_eq!(reserve_value(Metric::Cpu), PERCENT_RESERVE);
+        assert_eq!(reserve_value(Metric::Mem), PERCENT_RESERVE);
+        assert_eq!(reserve_value(Metric::Up), RATE_RESERVE);
+        assert_eq!(reserve_value(Metric::Down), RATE_RESERVE);
+    }
+
+    #[test]
+    fn split_cell_keeps_the_configured_prefix_separate() {
+        assert_eq!(
+            split_cell("CPU 42%", "CPU"),
+            ("CPU".to_owned(), "42%".to_owned())
+        );
+    }
+
+    #[test]
+    fn split_cell_trims_spacing_around_the_value() {
+        assert_eq!(
+            split_cell("CPU   42%  ", "CPU"),
+            ("CPU".to_owned(), "42%".to_owned())
+        );
+    }
+
+    #[test]
+    fn split_cell_without_a_prefix_returns_the_whole_value() {
+        assert_eq!(split_cell("42%", ""), (String::new(), "42%".to_owned()));
+    }
+
+    #[test]
+    fn split_cell_with_only_the_prefix_has_an_empty_value() {
+        assert_eq!(split_cell("CPU", "CPU"), ("CPU".to_owned(), String::new()));
+    }
+
+    #[test]
+    fn split_cell_prefix_mismatch_keeps_the_text_whole() {
+        assert_eq!(
+            split_cell("NET 1.2 MB/s", "CPU"),
+            (String::new(), "NET 1.2 MB/s".to_owned())
+        );
     }
 }

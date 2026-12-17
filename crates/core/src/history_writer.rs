@@ -122,13 +122,6 @@ impl HistoryWriter {
         true
     }
 
-    pub fn record(&self, ts: i64, cpu: f64, mem: f64, retention_days: u32, resync: bool) -> bool {
-        !matches!(
-            self.try_record(ts, cpu, mem, retention_days, resync),
-            RecordOutcome::Closed
-        )
-    }
-
     pub fn take_restart_request(&self) -> bool {
         self.restart_requested.swap(false, Ordering::Relaxed)
     }
@@ -592,6 +585,15 @@ fn run(
 mod tests {
     use super::*;
     use std::fs;
+
+    impl HistoryWriter {
+        fn record(&self, ts: i64, cpu: f64, mem: f64, retention_days: u32, resync: bool) -> bool {
+            !matches!(
+                self.try_record(ts, cpu, mem, retention_days, resync),
+                RecordOutcome::Closed
+            )
+        }
+    }
 
     fn temp_history_path(tag: &str) -> PathBuf {
         let nanos = SystemTime::now()
