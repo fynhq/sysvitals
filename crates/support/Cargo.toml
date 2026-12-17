@@ -15,7 +15,6 @@ publish.workspace = true
 
 [dependencies]
 sysvitals-core = { workspace = true }
-jiff = { workspace = true }
 
 [target.'cfg(windows)'.dependencies]
 windows = { workspace = true }

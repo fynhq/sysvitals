@@ -132,6 +132,13 @@ pub(crate) fn write_panel_request_in(
     std::fs::write(&temp, request.encode())
         .map_err(|error| format!("cannot write {}: {error}", temp.display()))?;
     if let Err(first_error) = std::fs::rename(&temp, &path) {
+        if !path.exists() {
+            let _ = std::fs::remove_file(&temp);
+            return Err(format!(
+                "cannot replace {} (first attempt: {first_error}): target is missing after a failed rename",
+                path.display()
+            ));
+        }
         let _ = std::fs::remove_file(&path);
         if let Err(error) = std::fs::rename(&temp, &path) {
             let _ = std::fs::remove_file(&temp);

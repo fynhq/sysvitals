@@ -12,8 +12,9 @@ pub const SV_BUILD_ID: &str = match option_env!("SV_BUILD_ID") {
     None => concat!("v", env!("CARGO_PKG_VERSION")),
 };
 
-pub fn command_args() -> Vec<String> {
-    std::env::args().skip(1).collect()
+pub fn command_args() -> &'static [String] {
+    static ARGS: OnceLock<Vec<String>> = OnceLock::new();
+    ARGS.get_or_init(|| std::env::args().skip(1).collect())
 }
 
 pub fn prewarm_arg() -> bool {
@@ -21,23 +22,19 @@ pub fn prewarm_arg() -> bool {
 }
 
 pub fn parent_pid_arg() -> Option<u32> {
-    sysvitals_core::cli::parse_parent_pid(&command_args())
+    sysvitals_core::cli::parse_parent_pid(command_args())
 }
 
 pub fn anchor_arg() -> Option<sysvitals_core::cli::AnchorRect> {
-    sysvitals_core::cli::parse_anchor(&command_args())
+    sysvitals_core::cli::parse_anchor(command_args())
 }
 
 pub fn ready_file_arg() -> Option<std::path::PathBuf> {
-    sysvitals_core::cli::parse_ready_file(&command_args())
+    sysvitals_core::cli::parse_ready_file(command_args())
 }
 
 pub fn local_now() -> (String, String) {
-    let now = jiff::ZonedDateTime::now();
-    (
-        now.strftime("%Y-%m-%d").to_string(),
-        now.strftime("%H:%M:%S%.3f").to_string(),
-    )
+    sysvitals_core::logger::local_stamp()
 }
 
 pub fn log_event(level: &str, message: &str) {
@@ -50,6 +47,15 @@ pub fn log_event_ok(level: &str, message: &str) -> bool {
     };
     let (date, time) = local_now();
     sysvitals_core::logger::log_line(&dir, &date, &time, level, message)
+}
+
+// For crash paths that may already hold the logger lock: try without waiting, give up otherwise.
+pub fn log_event_try(level: &str, message: &str) -> bool {
+    let Ok(dir) = sysvitals_core::config::data_dir() else {
+        return false;
+    };
+    let (date, time) = local_now();
+    sysvitals_core::logger::try_log_line(&dir, &date, &time, level, message)
 }
 
 pub fn log_sanitize_issues(prefix: &str, issues: &[sysvitals_core::config::SanitizeIssue]) {
@@ -232,7 +238,7 @@ pub(crate) use panel_request::{
     sweep_panel_temp_files_in, take_panel_request_in, write_panel_request_in,
 };
 
-fn write_panic_fallback(dir: &std::path::Path, line: &str) -> bool {
+pub fn write_panic_fallback(dir: &std::path::Path, line: &str) -> bool {
     let path = dir.join(format!("sysvitals-panic-{}.log", std::process::id()));
     std::fs::write(&path, format!("FATAL {line}\n")).is_ok()
 }
