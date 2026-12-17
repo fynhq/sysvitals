@@ -101,7 +101,7 @@ pub(crate) fn center_input_text() -> nsh_core::element::Style {
 pub(crate) fn end_offset(points: f32) -> nsh_core::element::Style {
     nsh_core::element::Style::default().with(
         nsh_core::StyleKey::End,
-        nsh_core::PropertyValue::Lpa(Length::from(px(points)).into()),
+        nsh_core::PropertyValue::OptLpa(Some(Length::from(px(points)).into())),
     )
 }
 
