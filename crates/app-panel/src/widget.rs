@@ -673,6 +673,8 @@ where
 }
 
 // Visual knob box inside the track: `(left, width, height)` in points.
+// Hover and press grow the knob around its own center, so it stays a
+// symmetric circle or pill on either side of the track.
 fn knob_box(
     checked: bool,
     disabled: bool,
@@ -682,16 +684,16 @@ fn knob_box(
 ) -> (f32, f32, f32) {
     if mac {
         if pressed && !disabled {
-            (if checked { 15.0 } else { 1.0 }, 20.0, 18.0)
+            (if checked { 16.0 } else { 0.0 }, 20.0, 18.0)
         } else {
             (if checked { 17.0 } else { 1.0 }, 18.0, 18.0)
         }
     } else if disabled {
         (if checked { 23.0 } else { 3.0 }, 12.0, 12.0)
     } else if pressed {
-        (if checked { 19.0 } else { 2.0 }, 17.0, 14.0)
+        (if checked { 21.0 } else { 1.0 }, 16.0, 14.0)
     } else if hovered {
-        (if checked { 21.0 } else { 3.0 }, 14.0, 14.0)
+        (if checked { 22.0 } else { 2.0 }, 14.0, 14.0)
     } else {
         (if checked { 23.0 } else { 3.0 }, 12.0, 12.0)
     }
@@ -707,16 +709,32 @@ fn knob_transform(
 ) -> (f32, f32, f32) {
     let (left, width, height) = knob_box(checked, disabled, hovered, pressed, mac);
     let (base_left, base_width, base_height) = knob_box(false, false, false, false, mac);
-    (left - base_left, width / base_width, height / base_height)
+    let center = left + width / 2.0;
+    let base_center = base_left + base_width / 2.0;
+    (
+        center - base_center,
+        width / base_width,
+        height / base_height,
+    )
 }
 
+// Scale about the knob's center: growing and shrinking stay symmetric on both sides of the track.
 fn knob_origin() -> TransformOrigin {
     TransformOrigin {
-        x: px(0.0).into(),
+        x: DefiniteLength::Fraction(percentage(0.5)),
         y: DefiniteLength::Fraction(percentage(0.5)),
         z: Points::ZERO,
     }
 }
+
+// A lightly underdamped spring: the knob slides across with a subtle overshoot and settles in about 0.4s.
+const KNOB_SPRING: Spring = Spring {
+    stiffness: 620.0,
+    damping: 34.0,
+    mass: 1.0,
+    velocity: None,
+    frame_rate: None,
+};
 
 pub(crate) fn switch<C, D>(checked: C, disabled: D) -> impl IntoElement
 where
@@ -925,8 +943,7 @@ where
                 .scale_x(idle_sx)
                 .scale_y(idle_sy)
                 .transition()
-                .duration(180.0)
-                .ease_out()
+                .ease_spring(KNOB_SPRING)
                 .group_hover(move |s| {
                     s.translate_x(hover_tx.clone())
                         .scale_x(hover_sx.clone())
@@ -949,11 +966,10 @@ mod tests {
     }
 
     fn visual_box(transform: (f32, f32, f32), base: (f32, f32, f32)) -> (f32, f32, f32) {
-        (
-            base.0 + transform.0,
-            base.1 * transform.1,
-            base.2 * transform.2,
-        )
+        let center = base.0 + base.1 / 2.0 + transform.0;
+        let width = base.1 * transform.1;
+        let height = base.2 * transform.2;
+        (center - width / 2.0, width, height)
     }
 
     #[test]
@@ -962,11 +978,11 @@ mod tests {
         assert_eq!(base, (3.0, 12.0, 12.0));
         let cases = [
             ((false, false, false), (3.0, 12.0, 12.0)),
-            ((false, true, false), (3.0, 14.0, 14.0)),
-            ((false, false, true), (2.0, 17.0, 14.0)),
+            ((false, true, false), (2.0, 14.0, 14.0)),
+            ((false, false, true), (1.0, 16.0, 14.0)),
             ((true, false, false), (23.0, 12.0, 12.0)),
-            ((true, true, false), (21.0, 14.0, 14.0)),
-            ((true, false, true), (19.0, 17.0, 14.0)),
+            ((true, true, false), (22.0, 14.0, 14.0)),
+            ((true, false, true), (21.0, 16.0, 14.0)),
         ];
         for ((checked, hovered, pressed), expected) in cases {
             let transform = knob_transform(checked, false, hovered, pressed, false);
@@ -974,6 +990,18 @@ mod tests {
                 close(visual_box(transform, base), expected),
                 "checked={checked} hovered={hovered} pressed={pressed}"
             );
+        }
+        // Hover and press grow about the knob's center: the visual center does not drift.
+        for checked in [false, true] {
+            let rest = visual_box(knob_transform(checked, false, false, false, false), base);
+            let center = rest.0 + rest.1 / 2.0;
+            for (hovered, pressed) in [(true, false), (false, true)] {
+                let grown = visual_box(
+                    knob_transform(checked, false, hovered, pressed, false),
+                    base,
+                );
+                assert!((grown.0 + grown.1 / 2.0 - center).abs() < 1e-4);
+            }
         }
     }
 
@@ -983,9 +1011,9 @@ mod tests {
         assert_eq!(base, (1.0, 18.0, 18.0));
         let cases = [
             ((false, false, false), (1.0, 18.0, 18.0)),
-            ((false, false, true), (1.0, 20.0, 18.0)),
+            ((false, false, true), (0.0, 20.0, 18.0)),
             ((true, false, false), (17.0, 18.0, 18.0)),
-            ((true, false, true), (15.0, 20.0, 18.0)),
+            ((true, false, true), (16.0, 20.0, 18.0)),
         ];
         for ((checked, hovered, pressed), expected) in cases {
             let transform = knob_transform(checked, false, hovered, pressed, true);
