@@ -673,8 +673,8 @@ where
 }
 
 // Visual knob box inside the track: `(left, width, height)` in points.
-// Hover and press grow the knob around its own center, so it stays a
-// symmetric circle or pill on either side of the track.
+// Hover and press grow the knob around its own center and keep it round, so
+// it stays a circle on either side of the track.
 fn knob_box(
     checked: bool,
     disabled: bool,
@@ -684,14 +684,14 @@ fn knob_box(
 ) -> (f32, f32, f32) {
     if mac {
         if pressed && !disabled {
-            (if checked { 16.0 } else { 0.0 }, 20.0, 18.0)
+            (if checked { 16.0 } else { 0.0 }, 20.0, 20.0)
         } else {
             (if checked { 17.0 } else { 1.0 }, 18.0, 18.0)
         }
     } else if disabled {
         (if checked { 23.0 } else { 3.0 }, 12.0, 12.0)
     } else if pressed {
-        (if checked { 21.0 } else { 1.0 }, 16.0, 14.0)
+        (if checked { 21.0 } else { 1.0 }, 16.0, 16.0)
     } else if hovered {
         (if checked { 22.0 } else { 2.0 }, 14.0, 14.0)
     } else {
@@ -979,17 +979,19 @@ mod tests {
         let cases = [
             ((false, false, false), (3.0, 12.0, 12.0)),
             ((false, true, false), (2.0, 14.0, 14.0)),
-            ((false, false, true), (1.0, 16.0, 14.0)),
+            ((false, false, true), (1.0, 16.0, 16.0)),
             ((true, false, false), (23.0, 12.0, 12.0)),
             ((true, true, false), (22.0, 14.0, 14.0)),
-            ((true, false, true), (21.0, 16.0, 14.0)),
+            ((true, false, true), (21.0, 16.0, 16.0)),
         ];
         for ((checked, hovered, pressed), expected) in cases {
             let transform = knob_transform(checked, false, hovered, pressed, false);
+            let box_now = visual_box(transform, base);
             assert!(
-                close(visual_box(transform, base), expected),
+                close(box_now, expected),
                 "checked={checked} hovered={hovered} pressed={pressed}"
             );
+            assert!((box_now.1 - box_now.2).abs() < 1e-4, "the knob stays round");
         }
         // Hover and press grow about the knob's center: the visual center does not drift.
         for checked in [false, true] {
@@ -1011,16 +1013,18 @@ mod tests {
         assert_eq!(base, (1.0, 18.0, 18.0));
         let cases = [
             ((false, false, false), (1.0, 18.0, 18.0)),
-            ((false, false, true), (0.0, 20.0, 18.0)),
+            ((false, false, true), (0.0, 20.0, 20.0)),
             ((true, false, false), (17.0, 18.0, 18.0)),
-            ((true, false, true), (16.0, 20.0, 18.0)),
+            ((true, false, true), (16.0, 20.0, 20.0)),
         ];
         for ((checked, hovered, pressed), expected) in cases {
             let transform = knob_transform(checked, false, hovered, pressed, true);
+            let box_now = visual_box(transform, base);
             assert!(
-                close(visual_box(transform, base), expected),
+                close(box_now, expected),
                 "checked={checked} hovered={hovered} pressed={pressed}"
             );
+            assert!((box_now.1 - box_now.2).abs() < 1e-4, "the knob stays round");
         }
         let hover = knob_transform(true, false, true, false, true);
         assert_eq!(hover, knob_transform(true, false, false, false, true));
