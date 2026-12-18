@@ -16,14 +16,14 @@ publish.workspace = true
 [dependencies]
 sysvitals-core = { workspace = true }
 sysvitals-support = { workspace = true }
-nsh-core = { version = "=0.10.0", features = ["svg"] }
-nsh-base = { version = "=0.10.0", default-features = false, features = ["plot"] }
+nsh-core = { version = "=0.10.1", features = ["svg"] }
+nsh-base = { version = "=0.10.1", default-features = false, features = ["plot"] }
 
 [target.'cfg(windows)'.dependencies]
 # Foreground arbitration and DPI/taskbar probes share the registry crate the
 # indicators already pin; nsh-platform-windows exposes the NSH window handle.
 windows = { workspace = true }
-nsh-platform-windows = { version = "=0.10.0", default-features = false }
+nsh-platform-windows = { version = "=0.10.1", default-features = false }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 libc = "=0.2.191"
