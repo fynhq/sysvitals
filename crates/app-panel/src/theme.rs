@@ -263,21 +263,9 @@ pub fn glass_button_active() -> AdaptiveColor {
     AdaptiveColor::new(hsla(0.0, 0.0, 1.0, 0.25), hsla(0.0, 0.0, 1.0, 0.04))
 }
 
-pub fn glass_selected_bg() -> AdaptiveColor {
-    AdaptiveColor::new(hsla(0.0, 0.0, 1.0, 0.58), hsla(0.0, 0.0, 1.0, 0.20))
-}
-
-pub fn glass_selected_hover() -> AdaptiveColor {
-    AdaptiveColor::new(hsla(0.0, 0.0, 1.0, 0.70), hsla(0.0, 0.0, 1.0, 0.27))
-}
-
-pub fn glass_selected_active() -> AdaptiveColor {
-    AdaptiveColor::new(hsla(0.0, 0.0, 1.0, 0.46), hsla(0.0, 0.0, 1.0, 0.14))
-}
-
 pub fn segment_track() -> AdaptiveColor {
     if IS_MACOS {
-        AdaptiveColor::new(hsla(0.0, 0.0, 0.0, 0.06), hsla(0.0, 0.0, 1.0, 0.08))
+        AdaptiveColor::new(hsla(0.0, 0.0, 0.0, 0.10), hsla(0.0, 0.0, 1.0, 0.12))
     } else {
         AdaptiveColor::TRANSPARENT
     }
@@ -285,9 +273,17 @@ pub fn segment_track() -> AdaptiveColor {
 
 pub fn segment_selected() -> AdaptiveColor {
     if IS_MACOS {
-        AdaptiveColor::new(hsla(0.0, 0.0, 1.0, 0.98), hsla(0.0, 0.0, 0.38, 1.0))
+        AdaptiveColor::new(hsla(0.0, 0.0, 1.0, 1.0), hsla(0.0, 0.0, 1.0, 0.26))
     } else {
         nsh_base::theme().primary
+    }
+}
+
+pub fn segment_selected_stroke() -> AdaptiveColor {
+    if IS_MACOS {
+        AdaptiveColor::new(hsla(0.0, 0.0, 0.0, 0.08), hsla(0.0, 0.0, 1.0, 0.14))
+    } else {
+        AdaptiveColor::TRANSPARENT
     }
 }
 
@@ -583,7 +579,7 @@ fn theme_json(palette: &AccentPalette) -> String {
             )
             .replace(
                 "\"card\": \"rgba(255, 255, 255, 0.702)\"",
-                "\"card\": \"rgba(255, 255, 255, 0.82)\"",
+                "\"card\": \"#ffffff\"",
             )
             .replace(
                 "\"muted-foreground\": \"rgba(0, 0, 0, 0.62)\"",
@@ -771,6 +767,22 @@ mod tests {
                 "theme.json no longer contains the macOS override source {needle}"
             );
         }
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn macos_theme_separates_the_page_and_card_tokens() {
+        let palette = super::AccentPalette {
+            light: 0x007aff,
+            on_light: 0xffffff,
+            dark: 0x0a84ff,
+            on_dark: 0xffffff,
+        };
+        let json = super::theme_json(&palette);
+        assert!(json.contains("\"background\": \"#ececec\""));
+        assert!(json.contains("\"card\": \"#ffffff\""));
+        assert!(json.contains("\"background\": \"#1e1e1e\""));
+        assert!(json.contains("\"card\": \"rgba(255, 255, 255, 0.10)\""));
     }
 
     #[test]

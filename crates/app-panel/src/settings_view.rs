@@ -337,7 +337,7 @@ pub(crate) fn settings_view(core: &Rc<Core>) -> impl IntoElement {
     let core = Rc::clone(core);
 
     let root_bg = move || {
-        if theme::material_available() {
+        if !theme::IS_MACOS && theme::material_available() {
             AdaptiveColor::TRANSPARENT
         } else {
             nsh_base::theme().background

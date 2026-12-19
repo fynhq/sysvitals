@@ -410,7 +410,6 @@ where
     F: Fn() + 'static,
 {
     let mac = theme::IS_MACOS;
-    let glass = mac && theme::glass_available();
     let sel_bg = selected.clone();
     let sel_border = selected.clone();
     let sel_text = selected.clone();
@@ -418,13 +417,7 @@ where
         let sel = selected.clone();
         move || {
             if mac {
-                if glass {
-                    if sel() {
-                        theme::glass_selected_hover()
-                    } else {
-                        theme::glass_button_hover()
-                    }
-                } else if sel() {
+                if sel() {
                     theme::segment_selected()
                 } else {
                     theme::subtle_fill_secondary()
@@ -440,8 +433,8 @@ where
         let sel = selected.clone();
         move || {
             if mac {
-                if glass {
-                    theme::control_stroke_default()
+                if sel() {
+                    theme::segment_selected_stroke()
                 } else {
                     AdaptiveColor::TRANSPARENT
                 }
@@ -456,13 +449,7 @@ where
         let sel = selected.clone();
         move || {
             if mac {
-                if glass {
-                    if sel() {
-                        theme::glass_selected_active()
-                    } else {
-                        theme::glass_button_active()
-                    }
-                } else if sel() {
+                if sel() {
                     theme::segment_selected()
                 } else {
                     theme::subtle_fill_tertiary()
@@ -478,8 +465,8 @@ where
         let sel = selected.clone();
         move || {
             if mac {
-                if glass {
-                    theme::control_stroke_default()
+                if sel() {
+                    theme::segment_selected_stroke()
                 } else {
                     AdaptiveColor::TRANSPARENT
                 }
@@ -509,13 +496,7 @@ where
                 .border_1()
                 .bg(move || {
                     if mac {
-                        if glass {
-                            if sel_bg() {
-                                theme::glass_selected_bg()
-                            } else {
-                                theme::glass_button_bg()
-                            }
-                        } else if sel_bg() {
+                        if sel_bg() {
                             theme::segment_selected()
                         } else {
                             AdaptiveColor::TRANSPARENT
@@ -528,8 +509,8 @@ where
                 })
                 .border_color(move || {
                     if mac {
-                        if glass {
-                            theme::control_stroke_default()
+                        if sel_border() {
+                            theme::segment_selected_stroke()
                         } else {
                             AdaptiveColor::TRANSPARENT
                         }
@@ -544,9 +525,7 @@ where
                 .ease_out()
                 .hover(move |s| s.bg(hover_bg).border_color(hover_border))
                 .active(move |s| s.bg(active_bg).border_color(active_border))
-                .when(glass, |v| {
-                    v.glass_effect(GlassEffect::Regular.interactive())
-                }),
+                .when(mac, |v| v.app_class("selected:shadow-sm")),
         )
         .child(
             text(label)

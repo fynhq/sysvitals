@@ -446,7 +446,7 @@ fn open_settings_window(
     request_started: Instant,
 ) -> Option<WindowRef> {
     let mut attrs = WindowAttributes::default();
-    attrs.backdrop = Some(if theme::material_available() {
+    attrs.backdrop = Some(if !theme::IS_MACOS && theme::material_available() {
         Backdrop::Window
     } else {
         Backdrop::None
