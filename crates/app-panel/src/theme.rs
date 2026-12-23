@@ -711,6 +711,7 @@ pub fn start_accent_watch() {
 #[cfg(test)]
 mod tests {
     use super::{contrast_on, parse_accent_palette};
+    #[cfg(not(target_os = "macos"))]
     use nsh_core::Hsla;
 
     #[test]
@@ -794,6 +795,7 @@ mod tests {
 
     // WinUI 3 Common_themeresources_any.xaml: ControlStrokeColorDefaultBrush and the
     // ControlAltFill T1..T3 brushes (the tertiary/quarternary names predate the rename).
+    #[cfg(not(target_os = "macos"))]
     fn rgba8(color: Hsla) -> [u8; 4] {
         let rgb = color.to_rgb();
         [
