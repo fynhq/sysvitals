@@ -131,17 +131,18 @@ pub fn history_hwnd() -> Option<isize> {
 pub fn round_window(raw: isize) {
     use windows::Win32::Foundation::HWND;
     use windows::Win32::Graphics::Dwm::{
-        DwmSetWindowAttribute, DWMWA_NCRENDERING_POLICY, DWMWA_WINDOW_CORNER_PREFERENCE,
+        DwmSetWindowAttribute, DWMNCRP_USEWINDOWSTYLE, DWMWA_NCRENDERING_POLICY,
+        DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND,
     };
     let hwnd = HWND(raw as *mut core::ffi::c_void);
-    let enabled: i32 = 1;
-    let round: i32 = 2;
+    let policy = DWMNCRP_USEWINDOWSTYLE.0;
+    let round = DWMWCP_ROUND.0;
     // SAFETY: i32-sized attributes on a live window handle.
     unsafe {
         let _ = DwmSetWindowAttribute(
             hwnd,
             DWMWA_NCRENDERING_POLICY,
-            (&raw const enabled).cast(),
+            (&raw const policy).cast(),
             std::mem::size_of::<i32>() as u32,
         );
         let _ = DwmSetWindowAttribute(

@@ -9,7 +9,7 @@ pub(crate) const REFRESH_INTERVAL: std::time::Duration = std::time::Duration::fr
 
 pub(crate) const X_TICK_COUNT: usize = 6;
 
-pub(crate) const AXIS_LABEL_SIZE: f32 = 12.0;
+pub(crate) const AXIS_LABEL_SIZE: f32 = crate::theme::CAPTION_SIZE;
 
 pub(crate) const AXIS_LABEL_GAP: f32 = 6.0;
 

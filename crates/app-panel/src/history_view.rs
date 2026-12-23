@@ -5,8 +5,8 @@ use std::rc::Rc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use nsh_base::plot::{
-    grid, line, plot, plot_axis, AppearKey, AxisPlacement, PlotMotion, Scale, TickFormat,
-    TooltipPlacement,
+    grid, line, plot, plot_axis, AppearKey, AxisLabelStyle, AxisPlacement, Curve, PlotMotion,
+    Scale, TickFormat, TooltipPlacement,
 };
 use nsh_base::{button, tooltip};
 use nsh_core::element::{RowAccessor, Rows};
@@ -26,7 +26,9 @@ use crate::chart::{
 };
 use crate::icons;
 use crate::theme::{self, fg, text_secondary as dim, text_tertiary as faint, CONTROL_RADIUS};
-use crate::widget::{choice, divider, layout_direction, segmented_track, FocusRing};
+use crate::widget::{
+    choice_sized, divider, layout_direction, segmented_track, tooltip_card_class, FocusRing,
+};
 
 const POPUP_RADIUS: f32 = 12.0;
 const POPUP_PADDING: f32 = 16.0;
@@ -335,11 +337,18 @@ impl HistoryInner {
     }
 }
 
-fn tooltip_card_class() -> &'static str {
-    if theme::IS_MACOS {
-        "rounded-[6px] border border-border bg-popover px-2 py-1 shadow-lg"
-    } else {
-        "rounded-[4px] border border-border bg-popover px-2 py-1 shadow-lg"
+fn hover_dot_style(
+    series: fn() -> Hsla,
+) -> impl FnOnce(nsh_core::element::StyleRefinement) -> nsh_core::element::StyleRefinement {
+    move |s| s.bg(series)
+}
+
+fn axis_label_style() -> impl Fn() -> AxisLabelStyle + 'static {
+    move || {
+        AxisLabelStyle::from(nsh_core::element::Style::default().with(
+            nsh_core::StyleKey::FontSize,
+            nsh_core::PropertyValue::FontSize(Some(px(theme::CAPTION_SIZE)), None),
+        ))
     }
 }
 
@@ -613,8 +622,11 @@ fn chart_plot(inner: Rc<HistoryInner>, hover: Signal<Option<u32>>) -> impl IntoE
                     .data(cpu_rows)
                     .x(RowAccessor::key("x"))
                     .y(RowAccessor::key("cpu"))
+                    .curve(|| Curve::Linear)
                     .stroke_color(theme::cpu_color)
                     .stroke_width(px(1.0))
+                    .hover_dot_class("w-2.5 h-2.5 rounded-full border-2 border-popover")
+                    .hover_dot_style(hover_dot_style(theme::cpu_color))
                     .into_element(),
             );
             elements.push(
@@ -622,8 +634,11 @@ fn chart_plot(inner: Rc<HistoryInner>, hover: Signal<Option<u32>>) -> impl IntoE
                     .data(mem_rows)
                     .x(RowAccessor::key("x"))
                     .y(RowAccessor::key("mem"))
+                    .curve(|| Curve::Linear)
                     .stroke_color(theme::mem_color)
                     .stroke_width(px(1.0))
+                    .hover_dot_class("w-2.5 h-2.5 rounded-full border-2 border-popover")
+                    .hover_dot_style(hover_dot_style(theme::mem_color))
                     .into_element(),
             );
         }
@@ -755,8 +770,8 @@ fn chart_plot(inner: Rc<HistoryInner>, hover: Signal<Option<u32>>) -> impl IntoE
         .tooltip_placement(TooltipPlacement::Pointer)
         .tooltip_offset(px(12.0))
         .tooltip_content(hover_tooltip)
-        .cross_line_class("w-px h-full bg-border")
-        .text_size(px(12.0))
+        .cross_line_class("w-px h-full bg-foreground/30")
+        .text_size(px(theme::CAPTION_SIZE))
         .text_color(dim)
         .flex_1()
         .w_full()
@@ -773,14 +788,18 @@ fn chart_plot(inner: Rc<HistoryInner>, hover: Signal<Option<u32>>) -> impl IntoE
                 .format(TickFormat::from_fn(|v: f64, _| {
                     SharedString::from(format!("{v:.0}"))
                 }))
-                .label_class("text-xs pr-1.5"),
+                .label_class("pr-1.5")
+                .label_style(axis_label_style())
+                .tick_class("w-1 h-px bg-foreground/30"),
         )
         .child(
             plot_axis()
                 .placement(AxisPlacement::Bottom)
                 .tick_values(x_tick_values)
                 .format(x_tick_format)
-                .label_class("text-xs pt-1.5"),
+                .label_class("pt-1.5")
+                .label_style(axis_label_style())
+                .tick_class("w-px h-1 bg-foreground/30"),
         )
 }
 
@@ -876,13 +895,23 @@ pub(crate) fn history_view(lang: Signal<Language>, popup_width: f32) -> impl Int
         shortcut_inner.copy_from_shortcut();
     });
 
+    let range_width = move || {
+        let css = format!("{}px {}", theme::BODY_SIZE, theme::font_family_css());
+        let widest = TimeRange::ALL
+            .iter()
+            .map(|r| measure_text(&css, r.label(lang_sig.get())).0)
+            .fold(0.0_f32, f32::max);
+        let padding = if theme::IS_MACOS { 10.0 } else { 12.0 };
+        (widest + 2.0 * padding + 2.0).ceil()
+    };
     let mut range_buttons =
         segmented_track().label(move || SharedString::from(t(lang_sig.get(), "chart.a11y.range")));
     for r in TimeRange::ALL {
         let press_inner = Rc::clone(&inner);
-        range_buttons = range_buttons.child(choice(
+        range_buttons = range_buttons.child(choice_sized(
             move || range_sig.get() == r,
             move || r.label(lang_sig.get()).to_string(),
+            range_width,
             move || {
                 press_inner.range.set(r);
                 press_inner.buckets.borrow_mut().clear();

@@ -711,6 +711,7 @@ pub fn start_accent_watch() {
 #[cfg(test)]
 mod tests {
     use super::{contrast_on, parse_accent_palette};
+    use nsh_core::Hsla;
 
     #[test]
     fn accent_palette_entries_are_rgb_quadruples() {
@@ -789,5 +790,31 @@ mod tests {
     fn contrast_prefers_black_on_light_accents() {
         assert_eq!(contrast_on(0xffb900), 0x000000);
         assert_eq!(contrast_on(0x0067c0), 0xffffff);
+    }
+
+    // WinUI 3 Common_themeresources_any.xaml: ControlStrokeColorDefaultBrush and the
+    // ControlAltFill T1..T3 brushes (the tertiary/quarternary names predate the rename).
+    fn rgba8(color: Hsla) -> [u8; 4] {
+        let rgb = color.to_rgb();
+        [
+            (rgb.r * 255.0).round() as u8,
+            (rgb.g * 255.0).round() as u8,
+            (rgb.b * 255.0).round() as u8,
+            (rgb.a * 255.0).round() as u8,
+        ]
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    #[test]
+    fn windows_alt_fill_and_card_stroke_tokens_match_winui() {
+        let border = super::card_border().expect("windows cards carry the WinUI stroke");
+        assert_eq!(rgba8(border.light), [0, 0, 0, 15]);
+        assert_eq!(rgba8(border.dark), [0, 0, 0, 25]);
+        let tertiary = super::control_alt_fill_tertiary();
+        assert_eq!(rgba8(tertiary.light), [0, 0, 0, 15]);
+        assert_eq!(rgba8(tertiary.dark), [255, 255, 255, 11]);
+        let quarternary = super::control_alt_fill_quarternary();
+        assert_eq!(rgba8(quarternary.light), [0, 0, 0, 24]);
+        assert_eq!(rgba8(quarternary.dark), [255, 255, 255, 18]);
     }
 }

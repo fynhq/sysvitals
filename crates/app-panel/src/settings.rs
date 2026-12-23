@@ -451,7 +451,7 @@ fn open_settings_window(
     } else {
         Backdrop::None
     });
-    attrs.resizable = Some(false);
+    attrs.resizable = Some(!theme::IS_MACOS);
     attrs.maximizable = Some(false);
     // Keep the content width floor even on platforms whose frame still allows a resize.
     attrs.min_size = Some(Some(size(

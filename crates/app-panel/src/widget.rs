@@ -66,7 +66,7 @@ fn ring_style<E: Styled>(el: E, shown: Signal<bool>) -> E {
         })
 }
 
-pub(crate) fn card() -> View {
+fn static_card() -> View {
     if theme::IS_MACOS {
         view()
             .w_full()
@@ -82,11 +82,28 @@ pub(crate) fn card() -> View {
         if let Some(border) = theme::card_border() {
             card = card.border_1().border_color(border);
         }
+        card
+    }
+}
+
+pub(crate) fn card() -> View {
+    let card = static_card();
+    if theme::IS_MACOS {
+        card
+    } else {
         card.transition_colors()
             .duration(150.0)
             .ease_out()
             .hover(|s| s.bg(theme::control_fill_secondary()))
             .active(|s| s.bg(theme::control_fill_tertiary()))
+    }
+}
+
+pub(crate) fn tooltip_card_class() -> &'static str {
+    if theme::IS_MACOS {
+        "rounded-[6px] border border-border bg-popover px-2 py-1 shadow-lg"
+    } else {
+        "rounded-[4px] border border-border bg-popover px-2 py-1 shadow-lg"
     }
 }
 
@@ -206,38 +223,59 @@ pub(crate) fn setting_card(
         .child(view().flex_shrink_0().child(control))
 }
 
-#[cfg(windows)]
-pub(crate) fn disabled_card(
-    icon: Svg,
-    title: impl IntoReactive<SharedString>,
-    note: impl IntoReactive<SharedString>,
-) -> impl IntoElement {
-    card()
-        .flex_col()
-        .items_start()
-        .gap(px(4.0))
+#[cfg(not(target_os = "macos"))]
+pub(crate) fn disabled_card<T, N>(icon: Svg, title: T, note: N) -> impl IntoElement
+where
+    T: Fn() -> String + Clone + 'static,
+    N: Fn() -> String + Clone + 'static,
+{
+    let title_text = title.clone();
+    let title_a11y = title;
+    let note_text = note.clone();
+    let note_a11y = note;
+    static_card()
+        .role(AccessibilityRole::Group)
+        .label(move || SharedString::from(title_a11y()))
+        .accessibility_description(move || SharedString::from(note_a11y()))
+        .accessibility_state(|| AccessibilityState {
+            disabled: true,
+            ..AccessibilityState::default()
+        })
+        .disabled(true)
+        .disabled_style(|s| {
+            s.bg(theme::control_fill_disabled())
+                .border_color(theme::control_stroke_default())
+        })
+        .flex_row()
+        .items_center()
+        .gap(px(theme::ROW_GAP))
+        .child(
+            icon.w(px(20.0))
+                .h(px(20.0))
+                .flex_shrink_0()
+                .text_color(theme::text_disabled()),
+        )
         .child(
             view()
-                .flex_row()
-                .items_center()
-                .gap(px(20.0))
+                .flex_col()
+                .flex_shrink(1.0)
+                .min_w(px(0.0))
                 .child(
-                    icon.w(px(20.0))
-                        .h(px(20.0))
+                    text(title_text)
+                        .number_of_lines(1)
+                        .text_overflow(nsh_core::EllipsizeMode::Tail)
+                        .text_size(px(theme::BODY_SIZE))
                         .text_color(theme::text_disabled()),
                 )
                 .child(
-                    text(title)
-                        .text_size(px(theme::BODY_SIZE))
-                        .text_color(theme::text_disabled()),
+                    view().pt(px(2.0)).child(
+                        text(note_text)
+                            .number_of_lines(1)
+                            .text_overflow(nsh_core::EllipsizeMode::Tail)
+                            .text_size(px(theme::CAPTION_SIZE))
+                            .text_color(theme::text_disabled()),
+                    ),
                 ),
-        )
-        .child(
-            view().pl(px(40.0)).child(
-                text(note)
-                    .text_size(px(theme::CAPTION_SIZE))
-                    .text_color(theme::text_disabled()),
-            ),
         )
 }
 
@@ -409,6 +447,41 @@ where
     L: Fn() -> String + Clone + 'static,
     F: Fn() + 'static,
 {
+    choice_inner(selected, label, on_press, None::<fn() -> Length>)
+}
+
+pub(crate) fn choice_sized<S, L, W, F>(
+    selected: S,
+    label: L,
+    width: W,
+    on_press: F,
+) -> impl IntoElement
+where
+    S: Fn() -> bool + Clone + 'static,
+    L: Fn() -> String + Clone + 'static,
+    W: Fn() -> f32 + 'static,
+    F: Fn() + 'static,
+{
+    choice_inner(
+        selected,
+        label,
+        on_press,
+        Some(move || Length::from(px(width()))),
+    )
+}
+
+fn choice_inner<S, L, F, W>(
+    selected: S,
+    label: L,
+    on_press: F,
+    width: Option<W>,
+) -> impl IntoElement
+where
+    S: Fn() -> bool + Clone + 'static,
+    L: Fn() -> String + Clone + 'static,
+    F: Fn() + 'static,
+    W: Fn() -> Length + 'static,
+{
     let mac = theme::IS_MACOS;
     let sel_bg = selected.clone();
     let sel_border = selected.clone();
@@ -477,72 +550,74 @@ where
             }
         }
     };
-    FocusRing::new()
-        .apply_button(
-            button()
-                .selected(selected)
-                .on_press(on_press)
-                .h(px(if mac {
-                    theme::CONTROL_HEIGHT - 4.0
+    let mut button = FocusRing::new().apply_button(
+        button()
+            .selected(selected)
+            .on_press(on_press)
+            .h(px(if mac {
+                theme::CONTROL_HEIGHT - 4.0
+            } else {
+                theme::CONTROL_HEIGHT
+            }))
+            .px(px(if mac { 10.0 } else { 12.0 }))
+            .flex_row()
+            .items_center()
+            .justify_center()
+            .gap(px(4.0))
+            .rounded(px(CONTROL_RADIUS))
+            .border_1()
+            .bg(move || {
+                if mac {
+                    if sel_bg() {
+                        theme::segment_selected()
+                    } else {
+                        AdaptiveColor::TRANSPARENT
+                    }
+                } else if sel_bg() {
+                    nsh_base::theme().primary
                 } else {
-                    theme::CONTROL_HEIGHT
-                }))
-                .px(px(if mac { 10.0 } else { 12.0 }))
-                .flex_row()
-                .items_center()
-                .justify_center()
-                .gap(px(4.0))
-                .rounded(px(CONTROL_RADIUS))
-                .border_1()
-                .bg(move || {
-                    if mac {
-                        if sel_bg() {
-                            theme::segment_selected()
-                        } else {
-                            AdaptiveColor::TRANSPARENT
-                        }
-                    } else if sel_bg() {
-                        nsh_base::theme().primary
+                    theme::control_fill_default()
+                }
+            })
+            .border_color(move || {
+                if mac {
+                    if sel_border() {
+                        theme::segment_selected_stroke()
                     } else {
-                        theme::control_fill_default()
+                        AdaptiveColor::TRANSPARENT
                     }
-                })
-                .border_color(move || {
-                    if mac {
-                        if sel_border() {
-                            theme::segment_selected_stroke()
-                        } else {
-                            AdaptiveColor::TRANSPARENT
-                        }
-                    } else if sel_border() {
-                        nsh_base::theme().primary
-                    } else {
-                        theme::control_stroke_default()
-                    }
-                })
-                .transition_colors()
-                .duration(150.0)
-                .ease_out()
-                .hover(move |s| s.bg(hover_bg).border_color(hover_border))
-                .active(move |s| s.bg(active_bg).border_color(active_border))
-                .when(mac, |v| v.app_class("selected:shadow-sm")),
-        )
-        .child(
-            text(label)
-                .text_size(px(theme::BODY_SIZE))
-                .text_color(move || {
-                    if mac {
-                        nsh_base::theme().foreground
-                    } else if sel_text() {
-                        nsh_base::theme().primary_foreground
-                    } else {
-                        nsh_base::theme().foreground
-                    }
-                })
-                .transition_colors()
-                .duration(150.0)
-                .ease_out(),
-        )
+                } else if sel_border() {
+                    nsh_base::theme().primary
+                } else {
+                    theme::control_stroke_default()
+                }
+            })
+            .transition_colors()
+            .duration(150.0)
+            .ease_out()
+            .hover(move |s| s.bg(hover_bg).border_color(hover_border))
+            .active(move |s| s.bg(active_bg).border_color(active_border))
+            .when(mac, |v| v.app_class("selected:shadow-sm")),
+    );
+    if let Some(width) = width {
+        button = button.w(width);
+    }
+    button.child(
+        text(label)
+            .text_size(px(theme::BODY_SIZE))
+            .text_color(move || {
+                if mac {
+                    nsh_base::theme().foreground
+                } else if sel_text() {
+                    nsh_base::theme().primary_foreground
+                } else {
+                    nsh_base::theme().foreground
+                }
+            })
+            .transition_colors()
+            .duration(150.0)
+            .ease_out(),
+    )
 }
 
 #[cfg(not(target_os = "macos"))]
@@ -607,7 +682,13 @@ where
             button()
                 .selected(selected)
                 .accessibility_label(move || SharedString::from(a11y()))
-                .tooltip(text(tip).text_size(px(theme::CAPTION_SIZE)))
+                .tooltip(
+                    nsh_base::tooltip().app_class(tooltip_card_class()).child(
+                        text(tip)
+                            .text_size(px(theme::CAPTION_SIZE))
+                            .text_color(move || nsh_base::theme().popover_foreground),
+                    ),
+                )
                 .on_press(on_press)
                 .h(px(theme::CONTROL_HEIGHT))
                 .px(px(12.0))
