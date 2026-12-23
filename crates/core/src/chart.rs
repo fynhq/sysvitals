@@ -204,6 +204,45 @@ pub fn axis_labels(
     axis_labels_with_offset(range, query, buckets, tick_count, local_offset_at)
 }
 
+fn ceil_to_grid(ts: i64, step: i64, offset: i64) -> i64 {
+    let floored = floor_to_grid(ts, step, offset);
+    if floored == ts {
+        ts
+    } else {
+        floored.saturating_add(step.max(1))
+    }
+}
+
+fn grid_timestamps<F>(query: VisibleQuery, step: i64, offset_at: &F) -> Vec<i64>
+where
+    F: Fn(i64) -> i64,
+{
+    let step = step.max(1);
+    let mut grid = Vec::new();
+    let mut ts = ceil_to_grid(query.from, step, offset_at(query.from));
+    let mut prev: Option<i64> = None;
+    while ts <= query.to {
+        let aligned = floor_to_grid(ts, step, offset_at(ts));
+        if aligned != ts {
+            let after_prev = prev.is_none_or(|previous| aligned > previous);
+            ts = if after_prev && aligned >= query.from {
+                aligned
+            } else {
+                aligned.saturating_add(step)
+            };
+            continue;
+        }
+        grid.push(ts);
+        prev = Some(ts);
+        ts = match ts.checked_add(step) {
+            Some(next) => next,
+            None => break,
+        };
+    }
+    grid
+}
+
+// Enumerate the real grid timestamps inside the window; a label floored outside the window must never borrow the window start's position.
 fn axis_labels_with_offset<F>(
     range: TimeRange,
     query: VisibleQuery,
@@ -214,40 +253,47 @@ fn axis_labels_with_offset<F>(
 where
     F: Fn(i64) -> i64,
 {
-    if buckets.is_empty() || query.to <= query.from {
+    if buckets.is_empty() || query.to <= query.from || tick_count == 0 {
         return Vec::new();
     }
+    let grid = grid_timestamps(query, range.label_step_secs(), &offset_at);
+    if grid.is_empty() {
+        return Vec::new();
+    }
+    let last = grid.len() - 1;
+    let selected: Vec<i64> = if tick_count == 1 {
+        vec![grid[grid.len() / 2]]
+    } else if grid.len() <= tick_count {
+        grid
+    } else {
+        let span_ticks = (tick_count - 1) as i64;
+        let half = span_ticks / 2;
+        (0..tick_count)
+            .map(|k| grid[((k as i64 * last as i64 + half) / span_ticks) as usize])
+            .collect()
+    };
     let month_view = range == TimeRange::Month1;
-    let step = range.label_step_secs();
     let span = (query.to - query.from) as f64;
     let mut labels = Vec::new();
     let mut prev_day: Option<String> = None;
     let mut last_shown: Option<String> = None;
-    for k in 0..tick_count {
-        let frac = if tick_count <= 1 {
-            0.5
-        } else {
-            k as f32 / (tick_count - 1) as f32
-        };
-        let ts = query.from + (span * f64::from(frac)).round() as i64;
-        let clean = floor_to_grid(ts, step, offset_at(ts)).max(query.from);
-        let offset = offset_at(clean);
-        let day = day_of_at(clean, offset);
-        let crosses = prev_day.as_ref().is_none_or(|previous| *previous != day);
-        prev_day = Some(day);
+    for ts in selected {
+        let offset = offset_at(ts);
+        let day = day_of_at(ts, offset);
+        let crosses = prev_day.as_ref().is_some_and(|previous| *previous != day);
         let text = if month_view {
-            fmt_date_at(clean, offset)
+            fmt_date_at(ts, offset)
         } else if crosses {
-            fmt_date_time_at(clean, offset)
+            fmt_date_time_at(ts, offset)
         } else {
-            fmt_time_at(clean, offset)
+            fmt_time_at(ts, offset)
         };
+        prev_day = Some(day);
         if last_shown.as_deref() == Some(text.as_str()) {
             continue;
         }
         last_shown = Some(text.clone());
-        // The label text is rendered from the floored timestamp, so its position must be too.
-        let position = (((clean - query.from) as f64 / span) as f32).clamp(0.0, 1.0);
+        let position = (((ts - query.from) as f64 / span) as f32).clamp(0.0, 1.0);
         labels.push((position, text));
     }
     labels
@@ -454,14 +500,16 @@ mod tests {
         let texts: Vec<&str> = labels.iter().map(|(_, text)| text.as_str()).collect();
         assert_eq!(
             texts,
-            ["01-01 00:00", "00:10", "00:20", "00:30", "00:40", "01:00"]
+            ["00:00", "00:10", "00:20", "00:40", "00:50", "01:00"]
         );
-        assert_eq!(labels[0].0, 0.0);
-        assert_eq!(labels[5].0, 1.0);
+        assert_positions(
+            &labels,
+            &[0.0, 1.0 / 6.0, 2.0 / 6.0, 4.0 / 6.0, 5.0 / 6.0, 1.0],
+        );
     }
 
     #[test]
-    fn axis_labels_drop_duplicates_after_flooring() {
+    fn axis_labels_keep_only_real_grid_points_in_a_short_window() {
         let buckets = vec![bucket(0, 0.0, 0.0)];
         let query = VisibleQuery {
             from: 0,
@@ -471,6 +519,87 @@ mod tests {
         let labels = axis_labels_with_offset(TimeRange::Month1, query, &buckets, 6, |_| 0);
         assert_eq!(labels.len(), 1);
         assert_eq!(labels[0].1, "01-01");
+        assert_eq!(labels[0].0, 0.0);
+
+        let no_grid_point = VisibleQuery {
+            from: 1,
+            to: 59,
+            bucket: 2,
+        };
+        assert!(
+            axis_labels_with_offset(TimeRange::Min5, no_grid_point, &buckets, 6, |_| 0).is_empty()
+        );
+    }
+
+    #[test]
+    fn axis_labels_use_the_grid_inside_an_unaligned_window() {
+        let buckets = vec![bucket(26, 0.0, 0.0)];
+        let query = VisibleQuery {
+            from: 26,
+            to: 326,
+            bucket: 2,
+        };
+        let labels = axis_labels_with_offset(TimeRange::Min5, query, &buckets, 6, |_| 0);
+        let texts: Vec<&str> = labels.iter().map(|(_, text)| text.as_str()).collect();
+        assert_eq!(texts, ["00:01", "00:02", "00:03", "00:04", "00:05"]);
+        assert_positions(
+            &labels,
+            &[
+                34.0 / 300.0,
+                94.0 / 300.0,
+                154.0 / 300.0,
+                214.0 / 300.0,
+                274.0 / 300.0,
+            ],
+        );
+    }
+
+    #[test]
+    fn axis_labels_date_only_the_tick_that_crosses_midnight() {
+        let buckets = vec![bucket(86_310, 0.0, 0.0)];
+        let query = VisibleQuery {
+            from: 86_310,
+            to: 86_610,
+            bucket: 2,
+        };
+        let labels = axis_labels_with_offset(TimeRange::Min5, query, &buckets, 6, |_| 0);
+        let texts: Vec<&str> = labels.iter().map(|(_, text)| text.as_str()).collect();
+        assert_eq!(texts, ["23:59", "01-02 00:00", "00:01", "00:02", "00:03"]);
+    }
+
+    #[test]
+    fn axis_labels_keep_one_tick_in_the_middle_and_none_for_zero() {
+        let buckets = vec![bucket(0, 0.0, 0.0)];
+        let query = VisibleQuery {
+            from: 0,
+            to: 3600,
+            bucket: 10,
+        };
+        assert!(axis_labels_with_offset(TimeRange::Hour1, query, &buckets, 0, |_| 0).is_empty());
+        let labels = axis_labels_with_offset(TimeRange::Hour1, query, &buckets, 1, |_| 0);
+        assert_eq!(labels.len(), 1);
+        assert_eq!(labels[0].1, "00:30");
+        assert_positions(&labels, &[0.5]);
+    }
+
+    #[test]
+    fn axis_labels_realign_after_a_wall_clock_offset_change() {
+        let buckets = vec![bucket(0, 0.0, 0.0)];
+        let query = VisibleQuery {
+            from: 0,
+            to: 21_600,
+            bucket: 120,
+        };
+        let labels = axis_labels_with_offset(TimeRange::Day1, query, &buckets, 6, |ts| {
+            if ts >= 3_600 {
+                3_600
+            } else {
+                0
+            }
+        });
+        let texts: Vec<&str> = labels.iter().map(|(_, text)| text.as_str()).collect();
+        assert_eq!(texts, ["00:00", "02:00", "04:00", "06:00"]);
+        assert_positions(&labels, &[0.0, 1.0 / 6.0, 0.5, 5.0 / 6.0]);
     }
 
     #[test]
@@ -555,7 +684,7 @@ mod tests {
             }
         });
         let texts: Vec<&str> = labels.iter().map(|(_, text)| text.as_str()).collect();
-        assert_eq!(texts, ["01-01 00:00", "01:10"]);
+        assert_eq!(texts, ["00:00", "01:10"]);
     }
 
     fn assert_positions(labels: &[(f32, String)], expected: &[f64]) {
@@ -571,23 +700,26 @@ mod tests {
     }
 
     #[test]
-    fn axis_label_positions_follow_the_floored_label_time() {
+    fn axis_label_positions_follow_real_grid_timestamps() {
         let buckets = vec![bucket(0, 0.0, 0.0)];
-        for (range, to, expected) in [
+        for (range, to, expected_texts, expected) in [
             (
                 TimeRange::Hour1,
                 3_600i64,
-                [0.0, 1.0 / 6.0, 1.0 / 3.0, 0.5, 2.0 / 3.0, 1.0],
+                vec!["00:00", "00:10", "00:20", "00:40", "00:50", "01:00"],
+                vec![0.0, 1.0 / 6.0, 2.0 / 6.0, 4.0 / 6.0, 5.0 / 6.0, 1.0],
             ),
             (
                 TimeRange::Day1,
                 86_400,
-                [0.0, 1.0 / 6.0, 1.0 / 3.0, 7.0 / 12.0, 0.75, 1.0],
+                vec!["00:00", "04:00", "10:00", "14:00", "20:00", "01-02 00:00"],
+                vec![0.0, 1.0 / 6.0, 5.0 / 12.0, 7.0 / 12.0, 5.0 / 6.0, 1.0],
             ),
             (
                 TimeRange::Month1,
                 2_592_000,
-                [0.0, 1.0 / 6.0, 1.0 / 3.0, 0.5, 2.0 / 3.0, 1.0],
+                vec!["01-01", "01-06", "01-11", "01-21", "01-26", "01-31"],
+                vec![0.0, 1.0 / 6.0, 1.0 / 3.0, 2.0 / 3.0, 5.0 / 6.0, 1.0],
             ),
         ] {
             let query = VisibleQuery {
@@ -596,14 +728,20 @@ mod tests {
                 bucket: range.bucket_secs(),
             };
             let labels = axis_labels_with_offset(range, query, &buckets, 6, |_| 0);
+            let texts: Vec<&str> = labels.iter().map(|(_, text)| text.as_str()).collect();
+            assert_eq!(texts, expected_texts);
             assert_positions(&labels, &expected);
-            assert_eq!(labels[0].0, 0.0, "the first tick stays pinned to the start");
-            assert_eq!(labels.last().unwrap().0, 1.0, "the last tick stays pinned");
+            assert_eq!(labels[0].0, 0.0, "the first grid tick sits at the start");
+            assert_eq!(
+                labels.last().unwrap().0,
+                1.0,
+                "the last grid tick sits at the end"
+            );
         }
     }
 
     #[test]
-    fn axis_label_positions_survive_a_trimmed_unaligned_start() {
+    fn axis_label_positions_stay_on_the_grid_after_a_trimmed_unaligned_start() {
         let buckets = vec![
             bucket(20, 1.0, 2.0),
             bucket(120, 3.0, 4.0),
@@ -617,7 +755,10 @@ mod tests {
         trim_leading_gap(&mut query, &buckets);
         assert_eq!(query.from, 20, "the trimmed start is not on the label grid");
         let labels = axis_labels_with_offset(TimeRange::Min5, query, &buckets, 3, |_| 0);
-        assert_positions(&labels, &[0.0, 100.0 / 300.0, 280.0 / 300.0]);
+        assert_positions(&labels, &[40.0 / 300.0, 160.0 / 300.0, 280.0 / 300.0]);
+        let texts: Vec<&str> = labels.iter().map(|(_, text)| text.as_str()).collect();
+        assert_eq!(texts, ["00:01", "00:03", "00:05"]);
+        assert!(labels[0].0 > 0.0, "no label is pinned to the trimmed start");
         assert!(points(query, &buckets)[0].has_data);
     }
 
