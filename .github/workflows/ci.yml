@@ -262,7 +262,7 @@ jobs:
           key: ${{ matrix.target }}
       - uses: native-shell/setup-nsh@v1
         with:
-          version: "0.10.1"
+          version: "0.11.0"
       - name: Build Windows display layer
         run: cargo build --locked --release --target ${{ matrix.target }} -p app-win
       - name: Build NSH panel host
@@ -598,7 +598,7 @@ jobs:
           key: ${{ matrix.target }}
       - uses: native-shell/setup-nsh@v1
         with:
-          version: "0.10.1"
+          version: "0.11.0"
       - name: Build macOS display layer
         run: cargo build --locked --release --target ${{ matrix.target }} -p app-mac
       - name: Build NSH panel host

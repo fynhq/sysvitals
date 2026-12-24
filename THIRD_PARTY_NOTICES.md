@@ -7,7 +7,7 @@ The list covers the components used by the Windows and macOS binaries
 (268 packages in the union of all four shipped targets).
 A package may be present on only some platforms or architectures.
 
-Generated from Cargo.lock. Dependency-set fingerprint: e687d550b426e8ca8aa124c9e0b226e0c1d1f88686c65dffd1bcadd7db7ceff8.
+Generated from Cargo.lock. Dependency-set fingerprint: 313d5bd64dee58ebea08abf7ca51a33ce63971d0c709ff3089fe48658ac92e72.
 
 License expressions are shown as declared by the upstream package (usually
 SPDX syntax). Where a component is offered under several licenses, SysVitals
@@ -32,11 +32,11 @@ authoritative.
 | arraydeque | 0.5.1 | MIT/Apache-2.0 | https://github.com/andylokandy/arraydeque |
 | arrayref | 0.3.9 | BSD-2-Clause | https://github.com/droundy/arrayref |
 | arrayvec | 0.7.9 | MIT OR Apache-2.0 | https://github.com/bluss/arrayvec |
-| base62 | 2.2.6 | MIT | https://github.com/fbernier/base62 |
+| base62 | 2.3.0 | MIT | https://github.com/fbernier/base62 |
 | base64 | 0.23.1 | MIT OR Apache-2.0 | https://github.com/marshallpierce/rust-base64 |
 | bitflags | 1.3.2 | MIT/Apache-2.0 | https://github.com/bitflags/bitflags |
 | bitflags | 2.13.2 | MIT OR Apache-2.0 | https://github.com/bitflags/bitflags |
-| block-buffer | 0.12.2 | MIT OR Apache-2.0 | https://github.com/RustCrypto/utils |
+| block-buffer | 0.12.3 | MIT OR Apache-2.0 | https://github.com/RustCrypto/utils |
 | block2 | 0.6.2 | MIT | https://github.com/madsmtm/objc2 |
 | brotli-decompressor | 6.4.2 | BSD-3-Clause/MIT | https://github.com/dropbox/rust-brotli-decompressor |
 | bstr | 1.14.0 | MIT OR Apache-2.0 | https://github.com/BurntSushi/bstr |
@@ -52,7 +52,7 @@ authoritative.
 | const-oid | 0.10.3 | Apache-2.0 OR MIT | https://github.com/RustCrypto/formats |
 | core-foundation-sys | 0.8.7 | MIT OR Apache-2.0 | https://github.com/servo/core-foundation-rs |
 | core_detect | 1.0.0 | MIT/Apache-2.0 | https://github.com/thomcc/core_detect |
-| cpufeatures | 0.3.1 | MIT OR Apache-2.0 | https://github.com/RustCrypto/utils |
+| cpufeatures | 0.3.2 | MIT OR Apache-2.0 | https://github.com/RustCrypto/utils |
 | crc32fast | 1.5.6 | MIT OR Apache-2.0 | https://github.com/srijs/rust-crc32fast |
 | crossbeam-channel | 0.5.17 | MIT OR Apache-2.0 | https://github.com/crossbeam-rs/crossbeam |
 | crossbeam-deque | 0.8.8 | MIT OR Apache-2.0 | https://github.com/crossbeam-rs/crossbeam |
@@ -90,10 +90,10 @@ authoritative.
 | granit-parser | 1.3.0 | MIT OR Apache-2.0 | https://github.com/bourumir-wyngs/granit-parser |
 | harfrust | 0.12.0 | MIT | https://github.com/harfbuzz/harfrust |
 | hashbrown | 0.17.2 | MIT OR Apache-2.0 | https://github.com/rust-lang/hashbrown |
-| hashlink | 0.12.2 | MIT OR Apache-2.0 | https://github.com/djc/hashlink |
+| hashlink | 0.12.3 | MIT OR Apache-2.0 | https://github.com/djc/hashlink |
 | html5ever | 0.27.0 | MIT OR Apache-2.0 | https://github.com/servo/html5ever |
 | httpdate | 1.0.4 | MIT OR Apache-2.0 | https://github.com/pyfisch/httpdate |
-| hybrid-array | 0.4.15 | MIT OR Apache-2.0 | https://github.com/RustCrypto/hybrid-array |
+| hybrid-array | 0.4.16 | MIT OR Apache-2.0 | https://github.com/RustCrypto/hybrid-array |
 | iana-time-zone | 0.1.65 | MIT OR Apache-2.0 | https://github.com/strawlab/iana-time-zone |
 | icu_collections | 2.4.0 | Unicode-3.0 | https://github.com/unicode-org/icu4x |
 | icu_locale_core | 2.4.0 | Unicode-3.0 | https://github.com/unicode-org/icu4x |
@@ -108,7 +108,7 @@ authoritative.
 | image | 0.25.10 | MIT OR Apache-2.0 | https://github.com/image-rs/image |
 | image-webp | 0.2.5 | MIT OR Apache-2.0 | https://github.com/image-rs/image-webp |
 | imagesize | 0.15.0 | MIT | https://github.com/Roughsketch/imagesize |
-| indexmap | 2.14.2 | Apache-2.0 OR MIT | https://github.com/indexmap-rs/indexmap |
+| indexmap | 2.15.0 | Apache-2.0 OR MIT | https://github.com/indexmap-rs/indexmap |
 | io-extras | 0.19.1 | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT | https://github.com/sunfishcode/io-extras |
 | io-lifetimes | 2.0.4 | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT | https://github.com/sunfishcode/io-lifetimes |
 | io-lifetimes | 3.0.2 | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT | https://github.com/sunfishcode/io-lifetimes |
@@ -120,8 +120,8 @@ authoritative.
 | jiff-static | 1.1.1 | Unlicense OR MIT | https://github.com/BurntSushi/jiff |
 | jiff-tzdb | 1.0.0 | Unlicense OR MIT | https://github.com/BurntSushi/jiff |
 | jiff-tzdb-platform | 1.0.0 | Unlicense OR MIT | https://github.com/BurntSushi/jiff |
-| kurbo | 0.13.1 | Apache-2.0 OR MIT | https://github.com/linebender/kurbo |
-| libc | 0.2.191 | MIT OR Apache-2.0 | https://github.com/rust-lang/libc |
+| kurbo | 0.13.2 | Apache-2.0 OR MIT | https://github.com/linebender/kurbo |
+| libc | 0.2.192 | MIT OR Apache-2.0 | https://github.com/rust-lang/libc |
 | libsqlite3-sys | 0.41.0 | MIT | https://github.com/rusqlite/rusqlite |
 | litemap | 0.8.3 | Unicode-3.0 | https://github.com/unicode-org/icu4x |
 | lock_api | 0.4.14 | MIT OR Apache-2.0 | https://github.com/Amanieu/parking_lot |
@@ -135,17 +135,17 @@ authoritative.
 | memmap2 | 0.9.12 | MIT OR Apache-2.0 | https://github.com/RazrFalcon/memmap2-rs |
 | miniz_oxide | 0.8.9 | MIT OR Zlib OR Apache-2.0 | https://github.com/Frommi/miniz_oxide/tree/master/miniz_oxide |
 | miniz_oxide | 0.9.1 | MIT OR Zlib OR Apache-2.0 | https://github.com/Frommi/miniz_oxide/tree/master/miniz_oxide |
-| mio | 1.2.5 | MIT | https://github.com/tokio-rs/mio |
-| moxcms | 0.8.1 | BSD-3-Clause OR Apache-2.0 | https://github.com/awxkee/moxcms.git |
+| mio | 1.2.6 | MIT | https://github.com/tokio-rs/mio |
+| moxcms | 0.8.2 | BSD-3-Clause OR Apache-2.0 | https://github.com/awxkee/moxcms.git |
 | multiversion_no_op | 1.0.0 | Apache-2.0 OR MIT | https://github.com/hsivonen/multiversion_no_op |
 | new_debug_unreachable | 1.0.6 | MIT | https://github.com/mbrubeck/rust-debug-unreachable |
 | nohash-hasher | 0.2.0 | Apache-2.0 OR MIT | https://github.com/paritytech/nohash-hasher |
 | normpath | 1.5.2 | MIT OR Apache-2.0 | https://github.com/dylni/normpath |
-| nsh-base | 0.10.1 | Apache-2.0 | https://github.com/longbridge/nsh |
-| nsh-core | 0.10.1 | Apache-2.0 | https://github.com/longbridge/nsh |
-| nsh-engine | 0.10.1 | Apache-2.0 | https://github.com/longbridge/nsh |
-| nsh-macros | 0.10.1 | Apache-2.0 | https://github.com/longbridge/nsh |
-| nsh-platform-windows | 0.10.1 | Apache-2.0 | https://github.com/longbridge/nsh |
+| nsh-base | 0.11.0 | Apache-2.0 | https://github.com/longbridge/nsh |
+| nsh-core | 0.11.0 | Apache-2.0 | https://github.com/longbridge/nsh |
+| nsh-engine | 0.11.0 | Apache-2.0 | https://github.com/longbridge/nsh |
+| nsh-macros | 0.11.0 | Apache-2.0 | https://github.com/longbridge/nsh |
+| nsh-platform-windows | 0.11.0 | Apache-2.0 | https://github.com/longbridge/nsh |
 | ntapi | 0.4.3 | Apache-2.0 OR MIT | https://github.com/MSxDOS/ntapi |
 | num-traits | 0.2.19 | MIT OR Apache-2.0 | https://github.com/rust-num/num-traits |
 | objc2 | 0.6.5 | MIT | https://github.com/madsmtm/objc2 |
@@ -177,7 +177,7 @@ authoritative.
 | potential_utf | 0.1.6 | Unicode-3.0 | https://github.com/unicode-org/icu4x |
 | precomputed-hash | 0.1.1 | MIT | https://github.com/emilio/precomputed-hash |
 | proc-macro2 | 1.0.107 | MIT OR Apache-2.0 | https://github.com/dtolnay/proc-macro2 |
-| pxfm | 0.1.30 | BSD-3-Clause OR Apache-2.0 | https://github.com/awxkee/pxfm |
+| pxfm | 0.2.3 | BSD-3-Clause OR Apache-2.0 | https://github.com/awxkee/pxfm |
 | quick-error | 2.0.1 | MIT/Apache-2.0 | http://github.com/tailhook/quick-error |
 | quote | 1.0.47 | MIT OR Apache-2.0 | https://github.com/dtolnay/quote |
 | read-fonts | 0.41.0 | MIT OR Apache-2.0 | https://github.com/googlefonts/fontations |
@@ -186,13 +186,13 @@ authoritative.
 | regex-syntax | 0.8.12 | MIT OR Apache-2.0 | https://github.com/rust-lang/regex |
 | resvg | 0.48.1 | Apache-2.0 OR MIT | https://github.com/linebender/resvg |
 | rgb | 0.8.53 | MIT | https://github.com/kornelski/rust-rgb |
-| roxmltree | 0.21.2 | MIT OR Apache-2.0 | https://github.com/RazrFalcon/roxmltree |
+| roxmltree | 0.21.3 | MIT OR Apache-2.0 | https://github.com/RazrFalcon/roxmltree |
 | rusqlite | 0.44.0 | MIT | https://github.com/rusqlite/rusqlite |
 | rust-i18n | 4.2.4 | MIT | https://github.com/longbridge/rust-i18n |
 | rust-i18n-macro | 4.2.4 | MIT | https://github.com/longbridge/rust-i18n |
 | rust-i18n-support | 4.2.4 | MIT | https://github.com/longbridge/rust-i18n |
-| rustc-hash | 2.1.4 | Apache-2.0 OR MIT | https://github.com/rust-lang/rustc-hash |
-| rustix | 1.1.6 | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT | https://github.com/bytecodealliance/rustix |
+| rustc-hash | 2.1.5 | Apache-2.0 OR MIT | https://github.com/rust-lang/rustc-hash |
+| rustix | 1.1.7 | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT | https://github.com/bytecodealliance/rustix |
 | rustversion | 1.0.23 | MIT OR Apache-2.0 | https://github.com/dtolnay/rustversion |
 | same-file | 1.0.6 | Unlicense/MIT | https://github.com/BurntSushi/same-file |
 | scopeguard | 1.2.0 | MIT OR Apache-2.0 | https://github.com/bluss/scopeguard |
@@ -207,11 +207,11 @@ authoritative.
 | simd-adler32 | 0.3.10 | MIT | https://github.com/mcountryman/simd-adler32 |
 | simdutf8 | 0.1.5 | MIT OR Apache-2.0 | https://github.com/rusticstuff/simdutf8 |
 | simplecss | 0.2.2 | Apache-2.0 OR MIT | https://github.com/linebender/simplecss |
-| siphasher | 1.0.4 | MIT OR Apache-2.0 | https://github.com/jedisct1/rust-siphash |
+| siphasher | 1.0.5 | MIT OR Apache-2.0 | https://github.com/jedisct1/rust-siphash |
 | skrifa | 0.44.0 | MIT OR Apache-2.0 | https://github.com/googlefonts/fontations |
 | slotmap | 1.1.1 | Zlib | https://github.com/orlp/slotmap |
-| smallvec | 1.16.6 | MIT OR Apache-2.0 | https://github.com/smallvec/smallvec |
-| socket2 | 0.6.5 | MIT OR Apache-2.0 | https://github.com/rust-lang/socket2 |
+| smallvec | 1.16.7 | MIT OR Apache-2.0 | https://github.com/smallvec/smallvec |
+| socket2 | 0.6.7 | MIT OR Apache-2.0 | https://github.com/rust-lang/socket2 |
 | stable_deref_trait | 1.2.1 | MIT OR Apache-2.0 | https://github.com/storyyeller/stable_deref_trait |
 | strict-num | 0.1.1 | MIT | https://github.com/RazrFalcon/strict-num |
 | string_cache | 0.8.9 | MIT OR Apache-2.0 | https://github.com/servo/string-cache |
@@ -221,13 +221,13 @@ authoritative.
 | synstructure | 0.14.0 | MIT | https://github.com/mystor/synstructure |
 | sys-locale | 0.3.2 | MIT OR Apache-2.0 | https://github.com/1Password/sys-locale |
 | sysinfo | 0.40.5 | MIT | https://github.com/GuillaumeGomez/sysinfo |
-| taffy | 0.16.1 | MIT | https://github.com/DioxusLabs/taffy |
+| taffy | 0.17.0 | MIT | https://github.com/DioxusLabs/taffy |
 | tendril | 0.4.3 | MIT/Apache-2.0 | https://github.com/servo/tendril |
 | tiny-skia | 0.12.0 | BSD-3-Clause | https://github.com/linebender/tiny-skia |
 | tiny-skia-path | 0.12.0 | BSD-3-Clause | https://github.com/linebender/tiny-skia/tree/master/path |
 | tinystr | 0.8.5 | Unicode-3.0 | https://github.com/unicode-org/icu4x |
 | tinyvec | 1.13.3 | Zlib OR Apache-2.0 OR MIT | https://github.com/Lokathor/tinyvec |
-| tokio | 1.54.1 | MIT | https://github.com/tokio-rs/tokio |
+| tokio | 1.55.0 | MIT | https://github.com/tokio-rs/tokio |
 | tokio-macros | 2.7.2 | MIT | https://github.com/tokio-rs/tokio |
 | toml | 0.8.23 | MIT OR Apache-2.0 | https://github.com/toml-rs/toml |
 | toml | 1.2.3+spec-1.1.0 | MIT OR Apache-2.0 | https://github.com/toml-rs/toml |
@@ -243,9 +243,9 @@ authoritative.
 | unicode-id | 0.3.7 | MIT OR Apache-2.0 | https://github.com/Boshen/unicode-id |
 | unicode-ident | 1.0.27 | (MIT OR Apache-2.0) AND Unicode-3.0 | https://github.com/dtolnay/unicode-ident |
 | unicode-linebreak | 0.1.5 | Apache-2.0 | https://github.com/axelf4/unicode-linebreak |
-| unicode-properties | 0.1.3 | MIT/Apache-2.0 | https://github.com/unicode-rs/unicode-properties |
+| unicode-properties | 0.1.5 | (MIT OR Apache-2.0) AND Unicode-3.0 | https://github.com/unicode-rs/unicode-properties |
 | unicode-script | 0.5.9 | MIT OR Apache-2.0 | https://github.com/unicode-rs/unicode-script |
-| unicode-segmentation | 1.13.3 | MIT OR Apache-2.0 | https://github.com/unicode-rs/unicode-segmentation |
+| unicode-segmentation | 1.14.0 | MIT OR Apache-2.0 | https://github.com/unicode-rs/unicode-segmentation |
 | unicode-vo | 0.1.0 | MIT/Apache-2.0 | https://github.com/RazrFalcon/unicode-vo |
 | unicode-width | 0.2.3 | MIT OR Apache-2.0 | https://github.com/unicode-rs/unicode-width |
 | url | 2.5.9 | MIT OR Apache-2.0 | https://github.com/servo/rust-url |
@@ -285,10 +285,10 @@ authoritative.
 | zerotrie | 0.2.5 | Unicode-3.0 | https://github.com/unicode-org/icu4x |
 | zerovec | 0.11.9 | Unicode-3.0 | https://github.com/unicode-org/icu4x |
 | zerovec-derive | 0.11.7 | Unicode-3.0 | https://github.com/unicode-org/icu4x |
-| zlib-rs | 0.6.9 | Zlib | https://github.com/trifectatechfoundation/zlib-rs |
+| zlib-rs | 0.6.10 | Zlib | https://github.com/trifectatechfoundation/zlib-rs |
 | zmij | 1.0.23 | MIT | https://github.com/dtolnay/zmij |
-| zune-core | 0.5.4 | MIT OR Apache-2.0 OR Zlib | https://github.com/etemesi254/zune-image |
-| zune-jpeg | 0.5.15 | MIT OR Apache-2.0 OR Zlib | https://github.com/etemesi254/zune-image/tree/dev/crates/zune-jpeg |
+| zune-core | 0.5.6 | MIT OR Apache-2.0 OR Zlib | https://github.com/etemesi254/zune-image |
+| zune-jpeg | 0.5.19 | MIT OR Apache-2.0 OR Zlib | https://github.com/etemesi254/zune-image/tree/dev/crates/zune-jpeg |
 
 ## License texts and notices
 
@@ -526,7 +526,7 @@ limitations under the License.
 
 ### LICENSE-MIT
 
-Used by: adler2 2.0.1, ambient-authority 0.0.2, anyhow 1.0.105, cap-primitives 4.0.3, cap-std 4.0.3, displaydoc 0.2.7, fs-set-times 0.20.4, io-extras 0.19.1, io-lifetimes 2.0.4, io-lifetimes 3.0.2, itoa 1.0.19, once_cell 1.21.4, pin-project-lite 0.2.19, proc-macro2 1.0.107, quote 1.0.47, rustc-hash 2.1.4, rustix 1.1.6, rustversion 1.0.23, serde 1.0.230, serde-saphyr 1.3.0, serde_core 1.0.230, serde_derive 1.0.230, serde_json 1.0.157, syn 2.0.119, syn 3.0.10, unicode-ident 1.0.27, utf-8 0.7.6, zmij 1.0.23
+Used by: adler2 2.0.1, ambient-authority 0.0.2, anyhow 1.0.105, cap-primitives 4.0.3, cap-std 4.0.3, displaydoc 0.2.7, fs-set-times 0.20.4, io-extras 0.19.1, io-lifetimes 2.0.4, io-lifetimes 3.0.2, itoa 1.0.19, once_cell 1.21.4, pin-project-lite 0.2.19, proc-macro2 1.0.107, quote 1.0.47, rustc-hash 2.1.5, rustix 1.1.7, rustversion 1.0.23, serde 1.0.230, serde-saphyr 1.3.0, serde_core 1.0.230, serde_derive 1.0.230, serde_json 1.0.157, syn 2.0.119, syn 3.0.10, unicode-ident 1.0.27, utf-8 0.7.6, zmij 1.0.23
 
 <pre>
 Permission is hereby granted, free of charge, to any
@@ -644,7 +644,7 @@ THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND 
 
 ### LICENSE-APACHE
 
-Used by: ambient-authority 0.0.2, arc-swap 1.9.5, arrayvec 0.7.9, base64 0.23.1, bitflags 1.3.2, bitflags 2.13.2, bstr 1.14.0, cap-primitives 4.0.3, cap-std 4.0.3, cfg-if 1.0.5, core-foundation-sys 0.8.7, core_detect 1.0.0, crossbeam-channel 0.5.17, crossbeam-deque 0.8.8, crossbeam-epoch 0.9.21, crossbeam-utils 0.8.23, data-url 0.3.2, displaydoc 0.2.7, either 1.19.0, encoding_rs_io 0.1.8, equivalent 1.0.3, errno 0.3.15, euclid 0.22.14, flate2 1.1.11, form_urlencoded 1.2.3, fs-set-times 0.20.4, futf 0.1.5, gif 0.14.2, glob 0.3.4, hashbrown 0.17.2, html5ever 0.27.0, idna 1.1.0, idna_adapter 1.2.2, indexmap 2.14.2, io-extras 0.19.1, io-lifetimes 2.0.4, io-lifetimes 3.0.2, itertools 0.11.0, lock_api 0.4.14, log 0.4.35, markup5ever 0.12.1, markup5ever_rcdom 0.3.0, num-traits 0.2.19, once_cell 1.21.4, parking_lot 0.12.5, parking_lot_core 0.9.12, percent-encoding 2.3.2, png 0.18.1, regex 1.13.2, regex-automata 0.4.19, regex-syntax 0.8.12, roxmltree 0.21.2, rustix 1.1.6, scopeguard 1.2.0, simplecss 0.2.2, smallvec 1.16.6, socket2 0.6.5, stable_deref_trait 1.2.1, string_cache 0.8.9, svgtypes 0.16.2, tendril 0.4.3, unicode-bidi 0.3.18, unicode-id 0.3.7, unicode-properties 0.1.3, unicode-segmentation 1.13.3, unicode-vo 0.1.0, unicode-width 0.2.3, url 2.5.9, weezl 0.1.12, xml5ever 0.18.1
+Used by: ambient-authority 0.0.2, arc-swap 1.9.5, arrayvec 0.7.9, base64 0.23.1, bitflags 1.3.2, bitflags 2.13.2, bstr 1.14.0, cap-primitives 4.0.3, cap-std 4.0.3, cfg-if 1.0.5, core-foundation-sys 0.8.7, core_detect 1.0.0, crossbeam-channel 0.5.17, crossbeam-deque 0.8.8, crossbeam-epoch 0.9.21, crossbeam-utils 0.8.23, data-url 0.3.2, displaydoc 0.2.7, either 1.19.0, encoding_rs_io 0.1.8, equivalent 1.0.3, errno 0.3.15, euclid 0.22.14, flate2 1.1.11, form_urlencoded 1.2.3, fs-set-times 0.20.4, futf 0.1.5, gif 0.14.2, glob 0.3.4, hashbrown 0.17.2, html5ever 0.27.0, idna 1.1.0, idna_adapter 1.2.2, indexmap 2.15.0, io-extras 0.19.1, io-lifetimes 2.0.4, io-lifetimes 3.0.2, itertools 0.11.0, lock_api 0.4.14, log 0.4.35, markup5ever 0.12.1, markup5ever_rcdom 0.3.0, num-traits 0.2.19, once_cell 1.21.4, parking_lot 0.12.5, parking_lot_core 0.9.12, percent-encoding 2.3.2, png 0.18.1, regex 1.13.2, regex-automata 0.4.19, regex-syntax 0.8.12, roxmltree 0.21.3, rustix 1.1.7, scopeguard 1.2.0, simplecss 0.2.2, smallvec 1.16.7, socket2 0.6.7, stable_deref_trait 1.2.1, string_cache 0.8.9, svgtypes 0.16.2, tendril 0.4.3, unicode-bidi 0.3.18, unicode-id 0.3.7, unicode-properties 0.1.5, unicode-segmentation 1.14.0, unicode-vo 0.1.0, unicode-width 0.2.3, url 2.5.9, weezl 0.1.12, xml5ever 0.18.1
 
 <pre>
 Apache License
@@ -852,7 +852,7 @@ limitations under the License.
 
 ### LICENSE / LICENSE-Apache-2.0_WITH_LLVM-exception
 
-Used by: ambient-authority 0.0.2, cap-primitives 4.0.3, cap-std 4.0.3, fs-set-times 0.20.4, io-extras 0.19.1, io-lifetimes 2.0.4, io-lifetimes 3.0.2, rustix 1.1.6, winx 0.36.5
+Used by: ambient-authority 0.0.2, cap-primitives 4.0.3, cap-std 4.0.3, fs-set-times 0.20.4, io-extras 0.19.1, io-lifetimes 2.0.4, io-lifetimes 3.0.2, rustix 1.1.7, winx 0.36.5
 
 <pre>
 Apache License
@@ -1519,7 +1519,7 @@ Apache License
 
 ### LICENSE-APACHE
 
-Used by: anyhow 1.0.105, itoa 1.0.19, libc 0.2.191, proc-macro2 1.0.107, quote 1.0.47, rustc-hash 2.1.4, rustversion 1.0.23, serde 1.0.230, serde-saphyr 1.3.0, serde_core 1.0.230, serde_derive 1.0.230, serde_json 1.0.157, syn 2.0.119, syn 3.0.10, unicode-ident 1.0.27, utf-8 0.7.6
+Used by: anyhow 1.0.105, itoa 1.0.19, libc 0.2.192, proc-macro2 1.0.107, quote 1.0.47, rustc-hash 2.1.5, rustversion 1.0.23, serde 1.0.230, serde-saphyr 1.3.0, serde_core 1.0.230, serde_derive 1.0.230, serde_json 1.0.157, syn 2.0.119, syn 3.0.10, unicode-ident 1.0.27, utf-8 0.7.6
 
 <pre>
 Apache License
@@ -1827,7 +1827,7 @@ DEALINGS IN THE SOFTWARE.
 
 ### LICENSE
 
-Used by: base62 2.2.6
+Used by: base62 2.3.0
 
 <pre>
 Copyright (c) 2015 François Bernier
@@ -1913,7 +1913,7 @@ DEALINGS IN THE SOFTWARE.
 
 ### LICENSE-APACHE
 
-Used by: block-buffer 0.12.2, const-oid 0.10.3, cpufeatures 0.3.1, crypto-common 0.2.2, digest 0.11.3, hybrid-array 0.4.15, sha2 0.11.3
+Used by: block-buffer 0.12.3, const-oid 0.10.3, cpufeatures 0.3.2, crypto-common 0.2.2, digest 0.11.3, hybrid-array 0.4.16, sha2 0.11.3
 
 <pre>
 Apache License
@@ -2121,7 +2121,7 @@ limitations under the License.
 
 ### LICENSE-MIT
 
-Used by: block-buffer 0.12.2
+Used by: block-buffer 0.12.3
 
 <pre>
 Copyright (c) 2018-2025 The RustCrypto Project Developers
@@ -2608,7 +2608,7 @@ DEALINGS IN THE SOFTWARE.
 
 ### LICENSE-MIT
 
-Used by: cfg-if 1.0.5, socket2 0.6.5
+Used by: cfg-if 1.0.5, socket2 0.6.7
 
 <pre>
 Copyright (c) 2014 Alex Crichton
@@ -2914,7 +2914,7 @@ SOFTWARE.
 
 ### LICENSE-MIT
 
-Used by: const-oid 0.10.3, cpufeatures 0.3.1
+Used by: const-oid 0.10.3, cpufeatures 0.3.2
 
 <pre>
 Copyright (c) 2020-2026 The RustCrypto Project Developers
@@ -4034,7 +4034,7 @@ DEALINGS IN THE SOFTWARE.
 
 ### LICENSE / LICENSE-APACHE / LICENSE-APACHE.md
 
-Used by: encoding_rs 0.8.44, kurbo 0.13.1, multiversion_no_op 1.0.0, nohash-hasher 0.2.0, ntapi 0.4.3, polycool 0.4.0, siphasher 1.0.4, sys-locale 0.3.2, tinyvec 1.13.3, unicode-linebreak 0.1.5, utf8_iter 1.1.0, utf_types 1.0.0, zune-core 0.5.4, zune-jpeg 0.5.15
+Used by: encoding_rs 0.8.44, kurbo 0.13.2, multiversion_no_op 1.0.0, nohash-hasher 0.2.0, ntapi 0.4.3, polycool 0.4.0, siphasher 1.0.5, sys-locale 0.3.2, tinyvec 1.13.3, unicode-linebreak 0.1.5, utf8_iter 1.1.0, utf_types 1.0.0, zune-core 0.5.6, zune-jpeg 0.5.19
 
 <pre>
 Apache License
@@ -5072,7 +5072,7 @@ DEALINGS IN THE SOFTWARE.
 
 ### LICENSE-APACHE
 
-Used by: hashlink 0.12.2
+Used by: hashlink 0.12.3
 
 <pre>
 Apache License
@@ -5280,7 +5280,7 @@ limitations under the License.
 
 ### LICENSE-MIT
 
-Used by: hashlink 0.12.2
+Used by: hashlink 0.12.3
 
 <pre>
 This work is derived in part from the `linked-hash-map` crate, Copyright (c)
@@ -5579,7 +5579,7 @@ THE SOFTWARE.
 
 ### LICENSE-MIT
 
-Used by: hybrid-array 0.4.15
+Used by: hybrid-array 0.4.16
 
 <pre>
 Copyright (c) 2022-2026 The RustCrypto Project Developers
@@ -5964,7 +5964,7 @@ SOFTWARE.
 
 ### LICENSE-MIT
 
-Used by: indexmap 2.14.2
+Used by: indexmap 2.15.0
 
 <pre>
 Copyright (c) 2016--2017
@@ -6218,7 +6218,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 ### LICENSE-MIT
 
-Used by: kurbo 0.13.1, polycool 0.4.0
+Used by: kurbo 0.13.2, polycool 0.4.0
 
 <pre>
 Copyright (c) 2018 Raph Levien
@@ -6250,7 +6250,7 @@ DEALINGS IN THE SOFTWARE.
 
 ### LICENSE-MIT
 
-Used by: libc 0.2.191
+Used by: libc 0.2.192
 
 <pre>
 Copyright (c) The Rust Project Developers
@@ -6948,7 +6948,7 @@ Permission is granted to anyone to use this software for any purpose, including 
 
 ### LICENSE
 
-Used by: mio 1.2.5
+Used by: mio 1.2.6
 
 <pre>
 Copyright (c) 2014 Carl Lerche and other MIO contributors
@@ -6974,7 +6974,7 @@ THE SOFTWARE.
 
 ### LICENSE-APACHE.md
 
-Used by: moxcms 0.8.1, pxfm 0.1.30
+Used by: moxcms 0.8.2, pxfm 0.2.3
 
 <pre>
 Apache License
@@ -7182,7 +7182,7 @@ Apache License
 
 ### LICENSE.md
 
-Used by: moxcms 0.8.1, pxfm 0.1.30
+Used by: moxcms 0.8.2, pxfm 0.2.3
 
 <pre>
 Copyright (c) Radzivon Bartoshyk. All rights reserved.
@@ -7751,7 +7751,7 @@ https://github.com/nvzqz/fruity/blob/320efcf715c2c5fbd2f3084f671f2be2e03a6f2b/LI
 
 ### longbridge__nsh / LICENSE-APACHE
 
-Used by: nsh-base 0.10.1, nsh-core 0.10.1, nsh-engine 0.10.1, nsh-macros 0.10.1, nsh-platform-windows 0.10.1
+Used by: nsh-base 0.11.0, nsh-core 0.11.0, nsh-engine 0.11.0, nsh-macros 0.11.0, nsh-platform-windows 0.11.0
 
 <pre>
 Copyright 2026 Longbridge <https://longbridge.com>
@@ -8551,7 +8551,7 @@ SOFTWARE.
 
 ### LICENSE-MIT
 
-Used by: roxmltree 0.21.2
+Used by: roxmltree 0.21.3
 
 <pre>
 The MIT License (MIT)
@@ -8784,7 +8784,7 @@ SOFTWARE.
 
 ### COPYING
 
-Used by: siphasher 1.0.4
+Used by: siphasher 1.0.5
 
 <pre>
 Copyright 2012-2016 The Rust Project Developers.
@@ -8798,7 +8798,7 @@ option.
 
 ### LICENSE-MIT
 
-Used by: siphasher 1.0.4
+Used by: siphasher 1.0.5
 
 <pre>
 Permission is hereby granted, free of charge, to any person obtaining a copy
@@ -8848,7 +8848,7 @@ the following restrictions:
 
 ### LICENSE-MIT
 
-Used by: smallvec 1.16.6
+Used by: smallvec 1.16.7
 
 <pre>
 Copyright (c) 2018 The Servo Project Developers
@@ -9034,7 +9034,7 @@ SOFTWARE.
 
 ### DioxusLabs__taffy / main__LICENSE / DioxusLabs__taffy / master__LICENSE
 
-Used by: taffy 0.16.1
+Used by: taffy 0.17.0
 
 <pre>
 MIT License
@@ -9112,7 +9112,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 ### LICENSE
 
-Used by: tokio 1.54.1
+Used by: tokio 1.55.0
 
 <pre>
 MIT License
@@ -9655,7 +9655,7 @@ SOFTWARE.
 
 ### LICENSE-MIT
 
-Used by: unicode-bidi 0.3.18, unicode-id 0.3.7, unicode-properties 0.1.3, unicode-segmentation 1.13.3, unicode-width 0.2.3
+Used by: unicode-bidi 0.3.18, unicode-id 0.3.7, unicode-properties 0.1.5, unicode-segmentation 1.14.0, unicode-width 0.2.3
 
 <pre>
 Copyright (c) 2015 The Rust Project Developers
@@ -9695,6 +9695,52 @@ UNICODE LICENSE V3
 COPYRIGHT AND PERMISSION NOTICE
 
 Copyright © 1991-2023 Unicode, Inc.
+
+NOTICE TO USER: Carefully read the following legal agreement. BY
+DOWNLOADING, INSTALLING, COPYING OR OTHERWISE USING DATA FILES, AND/OR
+SOFTWARE, YOU UNEQUIVOCALLY ACCEPT, AND AGREE TO BE BOUND BY, ALL OF THE
+TERMS AND CONDITIONS OF THIS AGREEMENT. IF YOU DO NOT AGREE, DO NOT
+DOWNLOAD, INSTALL, COPY, DISTRIBUTE OR USE THE DATA FILES OR SOFTWARE.
+
+Permission is hereby granted, free of charge, to any person obtaining a
+copy of data files and any associated documentation (the "Data Files") or
+software and any associated documentation (the "Software") to deal in the
+Data Files or Software without restriction, including without limitation
+the rights to use, copy, modify, merge, publish, distribute, and/or sell
+copies of the Data Files or Software, and to permit persons to whom the
+Data Files or Software are furnished to do so, provided that either (a)
+this copyright and permission notice appear with all copies of the Data
+Files or Software, or (b) this copyright and permission notice appear in
+associated Documentation.
+
+THE DATA FILES AND SOFTWARE ARE PROVIDED "AS IS", WITHOUT WARRANTY OF ANY
+KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT OF
+THIRD PARTY RIGHTS.
+
+IN NO EVENT SHALL THE COPYRIGHT HOLDER OR HOLDERS INCLUDED IN THIS NOTICE
+BE LIABLE FOR ANY CLAIM, OR ANY SPECIAL INDIRECT OR CONSEQUENTIAL DAMAGES,
+OR ANY DAMAGES WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS,
+WHETHER IN AN ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION,
+ARISING OUT OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THE DATA
+FILES OR SOFTWARE.
+
+Except as contained in this notice, the name of a copyright holder shall
+not be used in advertising or otherwise to promote the sale, use or other
+dealings in these Data Files or Software without prior written
+authorization of the copyright holder.
+</pre>
+
+### LICENSE-UNICODE
+
+Used by: unicode-properties 0.1.5
+
+<pre>
+UNICODE LICENSE V3
+
+COPYRIGHT AND PERMISSION NOTICE
+
+Copyright © 1991-2026 Unicode, Inc.
 
 NOTICE TO USER: Carefully read the following legal agreement. BY
 DOWNLOADING, INSTALLING, COPYING OR OTHERWISE USING DATA FILES, AND/OR
@@ -10311,7 +10357,7 @@ SOFTWARE.
 
 ### LICENSE
 
-Used by: zlib-rs 0.6.9
+Used by: zlib-rs 0.6.10
 
 <pre>
 (C) 2024 Trifecta Tech Foundation 
@@ -10337,7 +10383,7 @@ freely, subject to the following restrictions:
 
 ### LICENSE-MIT
 
-Used by: zune-core 0.5.4, zune-jpeg 0.5.15
+Used by: zune-core 0.5.6, zune-jpeg 0.5.19
 
 <pre>
 MIT License
@@ -10365,7 +10411,7 @@ SOFTWARE.
 
 ### LICENSE-ZLIB
 
-Used by: zune-core 0.5.4, zune-jpeg 0.5.15
+Used by: zune-core 0.5.6, zune-jpeg 0.5.19
 
 <pre>
 zlib License

@@ -310,6 +310,7 @@ fn prefix_cell(
                 .h(px(theme::CONTROL_HEIGHT))
                 .child(
                     input()
+                        .auto_correct(false)
                         .value(move || field.get())
                         .on_change(move |value: &str| {
                             field.set(value.to_owned());
