@@ -106,6 +106,17 @@ pub(crate) fn start() {
             "INFO",
             &format!("history: app run entered at {}ms", crate::elapsed_ms()),
         );
+        #[cfg(windows)]
+        {
+            let installed = run_on_main_thread(platform::install_close_shortcut_hook)
+                .await
+                .unwrap_or(false);
+            if installed {
+                log_event("INFO", "history: Ctrl+Q close hook armed");
+            } else {
+                log_event("WARN", "history: Ctrl+Q close hook unavailable");
+            }
+        }
         if prewarm {
             log_event("INFO", "history: prewarmed without a window");
             return;

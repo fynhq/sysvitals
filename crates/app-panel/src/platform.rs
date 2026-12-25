@@ -78,6 +78,67 @@ pub fn trim_working_set() {
     }
 }
 
+// nsh reserves Ctrl+Q (its app-menu quit) so it cannot be bound with `on_key`, and a focused
+// native input hides key-down events from views; intercept it in the thread's message queue and
+// let the visible panel window's normal WM_CLOSE path save and close.
+#[cfg(windows)]
+pub fn install_close_shortcut_hook() -> bool {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use windows::Win32::Foundation::{LPARAM, LRESULT, WPARAM};
+    use windows::Win32::System::Threading::GetCurrentThreadId;
+    use windows::Win32::UI::Input::KeyboardAndMouse::{
+        GetAsyncKeyState, VK_CONTROL, VK_LWIN, VK_MENU, VK_Q, VK_RWIN, VK_SHIFT,
+    };
+    use windows::Win32::UI::WindowsAndMessaging::{
+        CallNextHookEx, IsWindowVisible, PostMessageW, SetWindowsHookExW, MSG, PM_REMOVE,
+        WH_GETMESSAGE, WM_CLOSE, WM_KEYDOWN, WM_NULL,
+    };
+
+    static INSTALLED: AtomicBool = AtomicBool::new(false);
+    if INSTALLED.swap(true, Ordering::Relaxed) {
+        return true;
+    }
+
+    fn ctrl_only() -> bool {
+        // SAFETY: plain query of the global key state for this virtual key.
+        let down = |vk: u16| unsafe { GetAsyncKeyState(vk as i32) } < 0;
+        down(VK_CONTROL.0)
+            && !down(VK_MENU.0)
+            && !down(VK_SHIFT.0)
+            && !down(VK_LWIN.0)
+            && !down(VK_RWIN.0)
+    }
+
+    unsafe extern "system" fn hook(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+        if code >= 0 && wparam.0 == PM_REMOVE.0 as usize {
+            // SAFETY: WH_GETMESSAGE passes the message being retrieved for this thread.
+            let msg = unsafe { &mut *(lparam.0 as *mut MSG) };
+            if msg.message == WM_KEYDOWN
+                && msg.wParam.0 as u16 == VK_Q.0
+                && (msg.lParam.0 as usize & (1 << 30)) == 0
+                && ctrl_only()
+                // SAFETY: plain query on the message's window handle.
+                && unsafe { IsWindowVisible(msg.hwnd).as_bool() }
+            {
+                // SAFETY: posting to the visible panel window the key was addressed to.
+                let _ = unsafe { PostMessageW(Some(msg.hwnd), WM_CLOSE, WPARAM(0), LPARAM(0)) };
+                msg.message = WM_NULL;
+            }
+        }
+        // SAFETY: passes the message to the rest of the hook chain.
+        unsafe { CallNextHookEx(None, code, wparam, lparam) }
+    }
+
+    // SAFETY: thread-local hook whose procedure lives in this program, as a hook without a module requires.
+    match unsafe { SetWindowsHookExW(WH_GETMESSAGE, Some(hook), None, GetCurrentThreadId()) } {
+        Ok(_) => true,
+        Err(_) => {
+            INSTALLED.store(false, Ordering::Relaxed);
+            false
+        }
+    }
+}
+
 // The popup's own top-level window; NSH's presenting window can still name the hidden host right after it opens.
 #[cfg(windows)]
 fn history_window() -> Option<isize> {

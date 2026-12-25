@@ -9,6 +9,7 @@ use nsh_base::plot::{
     Scale, TickFormat, TooltipPlacement,
 };
 use nsh_base::{button, tooltip};
+use nsh_core::element::desktop::current_window;
 use nsh_core::element::{RowAccessor, Rows};
 use nsh_core::prelude::*;
 use nsh_core::GlassEffect;
@@ -24,6 +25,7 @@ use crate::chart::{
     AXIS_LABEL_GAP, AXIS_LABEL_SIZE, REFRESH_INTERVAL, X_TICK_COUNT, Y_AXIS_MAX, Y_AXIS_MIN,
     Y_TICK_COUNT,
 };
+use crate::host::is_quit_shortcut;
 use crate::icons;
 use crate::theme::{self, fg, text_secondary as dim, text_tertiary as faint, CONTROL_RADIUS};
 use crate::widget::{
@@ -895,6 +897,13 @@ pub(crate) fn history_view(lang: Signal<Language>, popup_width: f32) -> impl Int
         shortcut_inner.copy_from_shortcut();
     });
 
+    let shortcut_window = current_window();
+    let quit_window = shortcut_window.clone();
+    on_key("mod+w", move |_| {
+        log_event("INFO", "history: window closed by close shortcut");
+        shortcut_window.close();
+    });
+
     let range_width = move || {
         let css = format!("{}px {}", theme::BODY_SIZE, theme::font_family_css());
         let widest = TimeRange::ALL
@@ -1081,6 +1090,12 @@ pub(crate) fn history_view(lang: Signal<Language>, popup_width: f32) -> impl Int
         .child(header)
         .child(divider())
         .child(body)
+        .on_key_down(move |event: &KeyEvent| {
+            if is_quit_shortcut(event) {
+                log_event("INFO", "history: window closed by close shortcut");
+                quit_window.close();
+            }
+        })
 }
 
 #[cfg(test)]

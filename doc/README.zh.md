@@ -26,7 +26,7 @@ xattr -d -r com.apple.quarantine /Applications/SysVitals.app
 
 ## 使用
 
-- 单击指示器打开 CPU / 内存走势图；再次单击、点击别处或按 Esc 关闭。
+- 单击指示器打开 CPU / 内存走势图；再次单击、点击别处或按 Esc 关闭。设置窗和走势图也支持 Windows 的 Ctrl+W / Ctrl+Q 以及 macOS 的 Cmd+W / Cmd+Q 关闭。
 - 右键菜单：任务管理器（Windows）/ 活动监视器（macOS）、设置、重启、退出。
 - 设置即时保存。界面语言首启动跟随系统（回退英文），可在设置中切换。可配置采样间隔（1/2/3 秒，默认 2 秒）、布局、前缀、指示器主题、Windows 任务栏锚位/边距；支持垂直任务栏。
 - 设置与走势图跟随系统亮暗与强调色；Windows 指示器主题可选自动/亮色/暗色。

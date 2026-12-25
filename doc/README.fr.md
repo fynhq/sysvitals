@@ -26,7 +26,7 @@ Utilisez le chemin réel si l'app est installée dans `~/Applications` ; ajoutez
 
 ## Utilisation
 
-- Cliquez sur l'indicateur pour ouvrir le graphique d'historique CPU / mémoire ; recliquez, cliquez ailleurs ou appuyez sur Échap pour fermer.
+- Cliquez sur l'indicateur pour ouvrir le graphique d'historique CPU / mémoire ; recliquez, cliquez ailleurs ou appuyez sur Échap pour fermer. La fenêtre de réglages et le graphique se ferment aussi avec Ctrl+W / Ctrl+Q sous Windows et Cmd+W / Cmd+Q sous macOS.
 - Clic droit pour le Gestionnaire des tâches (Windows) ou le Moniteur d'activité (macOS), les réglages, le redémarrage et quitter.
 - Les réglages sont enregistrés immédiatement. La langue de l'interface suit le système au premier lancement (repli sur l'anglais) et se change dans les réglages. Configurez l'intervalle d'échantillonnage (1/2/3 s ; 2 s par défaut), la disposition, les préfixes, le thème de l'indicateur et l'ancrage/marge de la barre des tâches Windows ; les barres des tâches verticales sont prises en charge.
 - Les réglages et l'historique suivent l'apparence et la couleur d'accentuation du système ; le thème de l'indicateur Windows peut être auto, clair ou sombre.

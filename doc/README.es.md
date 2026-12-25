@@ -26,7 +26,7 @@ Usa la ruta real si está instalada en `~/Applications`; añade `sudo` si hay er
 
 ## Uso
 
-- Haz clic en el indicador para abrir el gráfico del historial de CPU / memoria; vuelve a hacer clic, haz clic fuera o pulsa Esc para cerrarlo.
+- Haz clic en el indicador para abrir el gráfico del historial de CPU / memoria; vuelve a hacer clic, haz clic fuera o pulsa Esc para cerrarlo. La ventana de configuración y el gráfico también se cierran con Ctrl+W / Ctrl+Q en Windows y Cmd+W / Cmd+Q en macOS.
 - Haz clic derecho para el Administrador de tareas (Windows) o el Monitor de actividad (macOS), Configuración, Reiniciar y Salir.
 - La configuración se guarda al instante. El idioma de la interfaz sigue al sistema en el primer inicio (con inglés como alternativa) y puede cambiarse en Configuración. Configura el intervalo de muestreo (1/2/3 s; 2 s por defecto), el diseño, los prefijos, el tema del indicador y el anclaje/margen de la barra de tareas de Windows; se admiten barras de tareas verticales.
 - La configuración y el historial siguen la apariencia y el color de acento del sistema; el tema del indicador de Windows puede ser automático, claro u oscuro.

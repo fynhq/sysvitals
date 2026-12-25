@@ -305,6 +305,17 @@ pub(crate) fn start() {
             ),
         );
         platform::activate_regular_policy().await;
+        #[cfg(windows)]
+        {
+            let installed = run_on_main_thread(platform::install_close_shortcut_hook)
+                .await
+                .unwrap_or(false);
+            if installed {
+                log_event("INFO", "settings: Ctrl+Q close hook armed");
+            } else {
+                log_event("WARN", "settings: Ctrl+Q close hook unavailable");
+            }
+        }
         log_event(
             "INFO",
             &format!(

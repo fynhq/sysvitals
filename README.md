@@ -26,7 +26,7 @@ Use your actual path when installed in `~/Applications`; add `sudo` on permissio
 
 ## Usage
 
-- Click the indicator to open the CPU / memory history chart; click again, click away, or press Esc to close.
+- Click the indicator to open the CPU / memory history chart; click again, click away, or press Esc to close. The Settings window and the chart also close with Ctrl+W / Ctrl+Q on Windows and Cmd+W / Cmd+Q on macOS.
 - Right-click for Task Manager (Windows) or Activity Monitor (macOS), Settings, Restart, and Quit.
 - Settings save immediately. The interface follows the system language on first launch (English fallback) and can be changed in Settings. Configure sampling interval (1/2/3 s; default 2 s), layout, prefixes, indicator theme, and Windows taskbar anchor/margin; vertical taskbars are supported.
 - Settings and history follow system appearance and accent color; the Windows indicator theme can be auto, light, or dark.

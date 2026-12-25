@@ -5,6 +5,7 @@ use std::rc::Rc;
 use nsh_base::{
     button, input, select, title_bar, SelectEntry, SelectEvent, SelectItem, SelectValue,
 };
+use nsh_core::element::desktop::current_window;
 use nsh_core::prelude::*;
 use nsh_core::GlassEffect;
 #[cfg(not(target_os = "macos"))]
@@ -13,6 +14,7 @@ use sysvitals_core::config::{ALLOWED_INTERVAL_MS, MAX_PREFIX_CHARS};
 use sysvitals_core::{t, Language};
 use sysvitals_support::{log_event, SV_BUILD_ID};
 
+use crate::host::is_quit_shortcut;
 use crate::icons;
 use crate::settings::Core;
 use crate::settings_config::ConfigLoadNotice;
@@ -399,6 +401,14 @@ fn prefix_row(left: AnyElement, right: AnyElement) -> impl IntoElement {
 pub(crate) fn settings_view(core: &Rc<Core>) -> impl IntoElement {
     let form = core.form;
     let core = Rc::clone(core);
+
+    let shortcut_window = current_window();
+    let shortcut_core = Rc::clone(&core);
+    on_key("mod+w", move |_| {
+        log_event("INFO", "settings: window closed by close shortcut");
+        shortcut_core.save();
+        shortcut_window.close();
+    });
 
     let root_bg = move || {
         if !theme::IS_MACOS && theme::material_available() {
@@ -966,6 +976,15 @@ pub(crate) fn settings_view(core: &Rc<Core>) -> impl IntoElement {
     if theme::IS_MACOS {
         root = root.child(title_bar_row);
     }
+    let quit_window = current_window();
+    let quit_core = Rc::clone(&core);
     root.child(banner)
         .child(scroll().flex_1().w_full().child(body))
+        .on_key_down(move |event: &KeyEvent| {
+            if is_quit_shortcut(event) {
+                log_event("INFO", "settings: window closed by close shortcut");
+                quit_core.save();
+                quit_window.close();
+            }
+        })
 }

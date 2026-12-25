@@ -26,7 +26,7 @@ Verwende den tatsächlichen Pfad bei Installation in `~/Applications`; ergänze 
 
 ## Verwendung
 
-- Klicke auf den Indikator, um den CPU-/Arbeitsspeicher-Verlaufsgraphen zu öffnen; erneutes Klicken, Klicken daneben oder Esc schließt ihn.
+- Klicke auf den Indikator, um den CPU-/Arbeitsspeicher-Verlaufsgraphen zu öffnen; erneutes Klicken, Klicken daneben oder Esc schließt ihn. Das Einstellungsfenster und der Graph schließen auch mit Strg+W / Strg+Q unter Windows und Cmd+W / Cmd+Q unter macOS.
 - Rechtsklick für Task-Manager (Windows) bzw. Aktivitätsanzeige (macOS), Einstellungen, Neustart und Beenden.
 - Einstellungen werden sofort gespeichert. Die Oberflächensprache folgt beim ersten Start dem System (englischer Fallback) und lässt sich in den Einstellungen ändern. Konfigurierbar sind Abtastintervall (1/2/3 s; Standard 2 s), Layout, Präfixe, Indikator-Theme sowie Taskleisten-Anker/-Rand unter Windows; vertikale Taskleisten werden unterstützt.
 - Einstellungen und Verlauf folgen dem System-Erscheinungsbild und der Akzentfarbe; das Windows-Indikator-Theme kann automatisch, hell oder dunkel sein.

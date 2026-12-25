@@ -26,7 +26,7 @@ Use o caminho real se instalado em `~/Applications`; adicione `sudo` em erros de
 
 ## Uso
 
-- Clique no indicador para abrir o gráfico de histórico de CPU / memória; clique de novo, clique fora ou pressione Esc para fechar.
+- Clique no indicador para abrir o gráfico de histórico de CPU / memória; clique de novo, clique fora ou pressione Esc para fechar. A janela de configurações e o gráfico também fecham com Ctrl+W / Ctrl+Q no Windows e Cmd+W / Cmd+Q no macOS.
 - Clique com o botão direito para Gerenciador de Tarefas (Windows) ou Monitor de Atividade (macOS), Configurações, Reiniciar e Sair.
 - As configurações são salvas imediatamente. O idioma da interface segue o sistema no primeiro início (com inglês como fallback) e pode ser alterado nas Configurações. Defina o intervalo de amostragem (1/2/3 s; padrão 2 s), o layout, os prefixos, o tema do indicador e a âncora/margem da barra de tarefas do Windows; barras de tarefas verticais são suportadas.
 - Configurações e histórico seguem a aparência e a cor de destaque do sistema; o tema do indicador no Windows pode ser automático, claro ou escuro.
