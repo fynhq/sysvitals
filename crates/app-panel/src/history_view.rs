@@ -21,8 +21,8 @@ use sysvitals_core::store::{floor_to_grid, Bucket, Store};
 use sysvitals_support::{log_event, log_sanitize_issues, poll_config, ConfigEvent};
 
 use crate::chart::{
-    axis_labels, build_csv, clipped_runs, fit_axis_labels, fmt_date_time, format_ts_full,
-    live_domain, live_label, local_offset_at, points, query_buckets, trim_leading_gap, TimeRange,
+    axis_labels, build_csv, fit_axis_labels, fmt_date_time, format_ts_full, live_domain,
+    live_label, local_offset_at, points, query_buckets, smoothed_runs, trim_leading_gap, TimeRange,
     VisibleQuery, AXIS_LABEL_GAP, AXIS_LABEL_SIZE, DATA_RELOAD_INTERVAL, SLIDE_INTERVAL,
     UPDATE_DURATION_MS, X_TICK_COUNT, Y_AXIS_MAX, Y_AXIS_MIN, Y_TICK_COUNT,
 };
@@ -830,7 +830,7 @@ fn chart_plot(
         let domain = lines_inner.chart_domain();
         let pts = lines_inner.points();
         let mut elements = Vec::new();
-        for run in clipped_runs(&pts, domain[0], domain[1]) {
+        for run in smoothed_runs(&pts, domain[0], domain[1]) {
             let len = run.len();
             let run_x: Vec<f64> = run.iter().map(|point| point.ts).collect();
             let run_cpu: Vec<f64> = run.iter().map(|point| point.cpu).collect();

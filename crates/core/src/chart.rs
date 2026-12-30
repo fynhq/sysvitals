@@ -154,47 +154,132 @@ pub fn data_runs(points: &[ChartPoint]) -> Vec<std::ops::Range<usize>> {
     runs
 }
 
-// Real runs clipped to the shown window: an end between two points takes the linearly
-// interpolated value at the edge, gaps stay gaps, and runs shorter than a segment drop.
-pub fn clipped_runs(points: &[ChartPoint], from: f64, to: f64) -> Vec<Vec<PlotPoint>> {
+fn hermite(y0: f64, m0: f64, y1: f64, m1: f64, h: f64, t: f64) -> f64 {
+    let t2 = t * t;
+    let t3 = t2 * t;
+    (2.0 * t3 - 3.0 * t2 + 1.0) * y0
+        + (t3 - 2.0 * t2 + t) * h * m0
+        + (-2.0 * t3 + 3.0 * t2) * y1
+        + (t3 - t2) * h * m1
+}
+
+// Fritsch-Carlson monotone cubic tangents (PCHIP): zero at extrema and weighted harmonic
+// means where adjacent slopes share a sign, so the curve stays within adjacent point values.
+fn monotone_tangents(xs: &[f64], ys: &[f64]) -> Vec<f64> {
+    let n = xs.len();
+    let mut d = Vec::with_capacity(n - 1);
+    for i in 0..n - 1 {
+        let h = xs[i + 1] - xs[i];
+        d.push(if h > 0.0 {
+            (ys[i + 1] - ys[i]) / h
+        } else {
+            0.0
+        });
+    }
+    if n == 2 {
+        return vec![d[0], d[0]];
+    }
+    let mut m = vec![0.0; n];
+    for i in 1..n - 1 {
+        let (d0, d1) = (d[i - 1], d[i]);
+        if d0 * d1 > 0.0 {
+            let h0 = xs[i] - xs[i - 1];
+            let h1 = xs[i + 1] - xs[i];
+            let w1 = 2.0 * h1 + h0;
+            let w2 = h1 + 2.0 * h0;
+            m[i] = (w1 + w2) / (w1 / d0 + w2 / d1);
+        }
+    }
+    let endpoint = |h0: f64, h1: f64, d0: f64, d1: f64| -> f64 {
+        let m = ((2.0 * h0 + h1) * d0 - h0 * d1) / (h0 + h1);
+        if m * d0 <= 0.0 {
+            0.0
+        } else if d0 * d1 < 0.0 && m.abs() > 3.0 * d0.abs() {
+            3.0 * d0
+        } else {
+            m
+        }
+    };
+    m[0] = endpoint(xs[1] - xs[0], xs[2] - xs[1], d[0], d[1]);
+    let last = n - 1;
+    m[last] = endpoint(
+        xs[last] - xs[last - 1],
+        xs[last - 1] - xs[last - 2],
+        d[n - 2],
+        d[n - 3],
+    );
+    m
+}
+
+fn clip_polyline(run: &[PlotPoint], from: f64, to: f64) -> Vec<PlotPoint> {
+    let mut clipped = Vec::with_capacity(run.len() + 2);
+    let first_inside = run.partition_point(|point| point.ts < from);
+    if first_inside > 0 && run[first_inside].ts > from {
+        let (a, b) = (&run[first_inside - 1], &run[first_inside]);
+        let f = (from - a.ts) / (b.ts - a.ts);
+        clipped.push(PlotPoint {
+            ts: from,
+            cpu: a.cpu + (b.cpu - a.cpu) * f,
+            mem: a.mem + (b.mem - a.mem) * f,
+        });
+    }
+    let last_inside = run.partition_point(|point| point.ts <= to);
+    for point in &run[first_inside..last_inside] {
+        clipped.push(*point);
+    }
+    if last_inside > 0 && last_inside < run.len() && run[last_inside - 1].ts < to {
+        let (a, b) = (&run[last_inside - 1], &run[last_inside]);
+        let f = (to - a.ts) / (b.ts - a.ts);
+        clipped.push(PlotPoint {
+            ts: to,
+            cpu: a.cpu + (b.cpu - a.cpu) * f,
+            mem: a.mem + (b.mem - a.mem) * f,
+        });
+    }
+    clipped
+}
+
+// Real runs joined by monotone cubic Hermite segments, subdivided four times per bucket and
+// clamped to 0..100, then clipped to the shown window; gaps stay gaps and short runs drop.
+pub fn smoothed_runs(points: &[ChartPoint], from: f64, to: f64) -> Vec<Vec<PlotPoint>> {
+    const SUBDIVISIONS: usize = 4;
     if from.is_nan() || to.is_nan() || to < from {
         return Vec::new();
     }
     let mut out = Vec::new();
     for range in data_runs(points) {
         let run = &points[range];
-        let ts = |point: &ChartPoint| point.ts as f64;
-        if run.is_empty() || ts(&run[run.len() - 1]) < from || ts(&run[0]) > to {
+        if run.len() < 2 {
             continue;
         }
-        let mut clipped = Vec::with_capacity(run.len() + 2);
-        let first_inside = run.partition_point(|point| ts(point) < from);
-        if first_inside > 0 && ts(&run[first_inside]) > from {
-            let (a, b) = (&run[first_inside - 1], &run[first_inside]);
-            let f = (from - ts(a)) / (ts(b) - ts(a));
-            clipped.push(PlotPoint {
-                ts: from,
-                cpu: a.cpu + (b.cpu - a.cpu) * f,
-                mem: a.mem + (b.mem - a.mem) * f,
-            });
+        if (run[run.len() - 1].ts as f64) < from || (run[0].ts as f64) > to {
+            continue;
         }
-        let last_inside = run.partition_point(|point| ts(point) <= to);
-        for point in &run[first_inside..last_inside] {
-            clipped.push(PlotPoint {
-                ts: ts(point),
-                cpu: point.cpu,
-                mem: point.mem,
-            });
+        let xs: Vec<f64> = run.iter().map(|point| point.ts as f64).collect();
+        let cpu: Vec<f64> = run.iter().map(|point| point.cpu).collect();
+        let mem: Vec<f64> = run.iter().map(|point| point.mem).collect();
+        let (cpu_m, mem_m) = (monotone_tangents(&xs, &cpu), monotone_tangents(&xs, &mem));
+        let mut dense = Vec::with_capacity((run.len() - 1) * SUBDIVISIONS + 1);
+        for i in 0..run.len() - 1 {
+            let h = xs[i + 1] - xs[i];
+            for step in 0..SUBDIVISIONS {
+                let t = step as f64 / SUBDIVISIONS as f64;
+                dense.push(PlotPoint {
+                    ts: xs[i] + t * h,
+                    cpu: hermite(cpu[i], cpu_m[i], cpu[i + 1], cpu_m[i + 1], h, t)
+                        .clamp(0.0, 100.0),
+                    mem: hermite(mem[i], mem_m[i], mem[i + 1], mem_m[i + 1], h, t)
+                        .clamp(0.0, 100.0),
+                });
+            }
         }
-        if last_inside > 0 && last_inside < run.len() && ts(&run[last_inside - 1]) < to {
-            let (a, b) = (&run[last_inside - 1], &run[last_inside]);
-            let f = (to - ts(a)) / (ts(b) - ts(a));
-            clipped.push(PlotPoint {
-                ts: to,
-                cpu: a.cpu + (b.cpu - a.cpu) * f,
-                mem: a.mem + (b.mem - a.mem) * f,
-            });
-        }
+        let last = run.len() - 1;
+        dense.push(PlotPoint {
+            ts: xs[last],
+            cpu: cpu[last].clamp(0.0, 100.0),
+            mem: mem[last].clamp(0.0, 100.0),
+        });
+        let clipped = clip_polyline(&dense, from, to);
         if clipped.len() >= 2 {
             out.push(clipped);
         }
@@ -524,7 +609,7 @@ mod tests {
     }
 
     #[test]
-    fn clipped_runs_interpolate_edges_and_keep_gaps() {
+    fn smoothed_runs_interpolate_monotonically_and_keep_gaps() {
         let query = VisibleQuery {
             from: 0,
             to: 60,
@@ -538,51 +623,98 @@ mod tests {
             bucket(50, 50.0, 60.0),
         ];
         let points = points(query, &buckets);
-        let runs = clipped_runs(&points, 5.0, 45.0);
-        assert_eq!(
-            runs,
-            vec![
-                vec![
-                    PlotPoint {
-                        ts: 5.0,
-                        cpu: 5.0,
-                        mem: 15.0,
-                    },
-                    PlotPoint {
-                        ts: 10.0,
-                        cpu: 10.0,
-                        mem: 20.0,
-                    },
-                    PlotPoint {
-                        ts: 20.0,
-                        cpu: 20.0,
-                        mem: 30.0,
-                    },
-                ],
-                vec![
-                    PlotPoint {
-                        ts: 40.0,
-                        cpu: 40.0,
-                        mem: 50.0,
-                    },
-                    PlotPoint {
-                        ts: 45.0,
-                        cpu: 45.0,
-                        mem: 55.0,
-                    },
-                ],
-            ]
-        );
+        let runs = smoothed_runs(&points, 5.0, 45.0);
+        assert_eq!(runs.len(), 2);
+        let first = &runs[0];
+        assert!((first[0].ts - 5.0).abs() < 1e-9);
+        assert!((first[0].cpu - 5.0).abs() < 1e-6);
+        assert!((first[0].mem - 15.0).abs() < 1e-6);
+        assert!((first.last().unwrap().ts - 20.0).abs() < 1e-9);
+        assert!((first.last().unwrap().cpu - 20.0).abs() < 1e-6);
+        assert!(first.iter().any(|point| point.ts > 10.0 && point.ts < 20.0));
+        assert!(first.windows(2).all(|pair| pair[0].ts < pair[1].ts));
+        let second = &runs[1];
+        assert!((second[0].ts - 40.0).abs() < 1e-9);
+        assert!((second.last().unwrap().ts - 45.0).abs() < 1e-9);
+        assert!((second.last().unwrap().cpu - 45.0).abs() < 1e-6);
+        assert!((second.last().unwrap().mem - 55.0).abs() < 1e-6);
+        assert!(runs
+            .iter()
+            .flatten()
+            .all(|point| point.ts < 21.0 || point.ts > 39.0));
     }
 
     #[test]
-    fn clipped_runs_keep_exact_edges_and_drop_short_runs() {
+    fn smoothed_runs_round_curves_without_overshooting() {
+        let query = VisibleQuery {
+            from: 0,
+            to: 30,
+            bucket: 10,
+        };
+        let buckets = vec![
+            bucket(0, 10.0, 10.0),
+            bucket(10, 90.0, 90.0),
+            bucket(20, 20.0, 20.0),
+            bucket(30, 50.0, 50.0),
+        ];
+        let samples = points(query, &buckets);
+        let runs = smoothed_runs(&samples, 0.0, 30.0);
+        assert_eq!(runs.len(), 1);
+        let run = &runs[0];
+        assert!(run.iter().all(|point| {
+            point.cpu >= 10.0 && point.cpu <= 90.0 && (point.cpu - point.mem).abs() < 1e-12
+        }));
+        let levels: [f64; 4] = [10.0, 90.0, 20.0, 50.0];
+        for point in run {
+            let segment = ((point.ts / 10.0).floor() as usize).min(2);
+            let (low, high) = (
+                levels[segment].min(levels[segment + 1]),
+                levels[segment].max(levels[segment + 1]),
+            );
+            assert!(
+                point.cpu >= low - 1e-6 && point.cpu <= high + 1e-6,
+                "{} at {}",
+                point.cpu,
+                point.ts
+            );
+        }
+        let mid = run
+            .iter()
+            .find(|point| (point.ts - 5.0).abs() < 1e-9)
+            .unwrap();
+        assert!(mid.cpu > 50.0 && mid.cpu < 90.0, "{}", mid.cpu);
+        assert!(run
+            .iter()
+            .any(|point| (point.ts - 12.5).abs() < 1e-9 && point.cpu < 90.0));
+        let clamped = smoothed_runs(
+            &points(
+                VisibleQuery {
+                    from: 0,
+                    to: 20,
+                    bucket: 10,
+                },
+                &[
+                    bucket(0, 150.0, -5.0),
+                    bucket(10, 120.0, 10.0),
+                    bucket(20, 180.0, 20.0),
+                ],
+            ),
+            0.0,
+            20.0,
+        );
+        assert!(clamped[0].iter().all(|point| {
+            point.cpu >= 0.0 && point.cpu <= 100.0 && point.mem >= 0.0 && point.mem <= 100.0
+        }));
+    }
+
+    #[test]
+    fn smoothed_runs_keep_exact_edges_and_drop_short_runs() {
         let query = VisibleQuery {
             from: 0,
             to: 20,
             bucket: 10,
         };
-        let points = points(
+        let samples = points(
             query,
             &[
                 bucket(0, 0.0, 0.0),
@@ -590,43 +722,33 @@ mod tests {
                 bucket(20, 20.0, 20.0),
             ],
         );
-        assert_eq!(
-            clipped_runs(&points, 10.0, 20.0),
-            vec![vec![
-                PlotPoint {
-                    ts: 10.0,
-                    cpu: 10.0,
-                    mem: 10.0,
-                },
-                PlotPoint {
-                    ts: 20.0,
-                    cpu: 20.0,
-                    mem: 20.0,
-                },
-            ]]
-        );
-        let partial = clipped_runs(&points, 5.0, 15.0);
+        let runs = smoothed_runs(&samples, 10.0, 20.0);
+        assert_eq!(runs.len(), 1);
+        assert!((runs[0][0].ts - 10.0).abs() < 1e-9);
+        assert!((runs[0][0].cpu - 10.0).abs() < 1e-6);
+        let last = runs[0].last().unwrap();
+        assert!((last.ts - 20.0).abs() < 1e-9);
+        assert!((last.cpu - 20.0).abs() < 1e-6);
+        let partial = smoothed_runs(&samples, 5.0, 15.0);
         assert_eq!(partial.len(), 1);
-        assert_eq!(partial[0].len(), 3);
-        assert_eq!(
-            partial[0][0],
-            PlotPoint {
-                ts: 5.0,
-                cpu: 5.0,
-                mem: 5.0,
-            }
+        assert!((partial[0][0].ts - 5.0).abs() < 1e-9);
+        assert!((partial[0][0].cpu - 5.0).abs() < 1e-6);
+        let last = partial[0].last().unwrap();
+        assert!((last.ts - 15.0).abs() < 1e-9);
+        assert!((last.cpu - 15.0).abs() < 1e-6);
+        assert!(partial[0].len() > 2);
+        assert!(smoothed_runs(&samples, 0.0, 0.0).is_empty());
+        assert!(smoothed_runs(&samples, 30.0, 40.0).is_empty());
+        assert!(smoothed_runs(&samples, 10.0, 5.0).is_empty());
+        let single = points(
+            VisibleQuery {
+                from: 0,
+                to: 20,
+                bucket: 10,
+            },
+            &[bucket(10, 50.0, 50.0)],
         );
-        assert_eq!(
-            partial[0][2],
-            PlotPoint {
-                ts: 15.0,
-                cpu: 15.0,
-                mem: 15.0,
-            }
-        );
-        assert!(clipped_runs(&points, 0.0, 0.0).is_empty());
-        assert!(clipped_runs(&points, 30.0, 40.0).is_empty());
-        assert!(clipped_runs(&points, 10.0, 5.0).is_empty());
+        assert!(smoothed_runs(&single, 0.0, 20.0).is_empty());
     }
 
     #[test]
