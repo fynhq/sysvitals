@@ -790,7 +790,11 @@ fn chart_status_view(inner: &Rc<HistoryInner>) -> Option<AnyElement> {
     )
 }
 
-fn chart_plot(inner: Rc<HistoryInner>, hover: Signal<Option<u32>>) -> impl IntoElement {
+fn chart_plot(
+    inner: Rc<HistoryInner>,
+    hover: Signal<Option<u32>>,
+    hover_ts: Signal<Option<i64>>,
+) -> impl IntoElement {
     let lang = inner.lang;
     let range = inner.range;
     let y_ticks: Vec<f64> = (0..Y_TICK_COUNT)
@@ -831,6 +835,18 @@ fn chart_plot(inner: Rc<HistoryInner>, hover: Signal<Option<u32>>) -> impl IntoE
             let run_x: Vec<f64> = run.iter().map(|point| point.ts).collect();
             let run_cpu: Vec<f64> = run.iter().map(|point| point.cpu).collect();
             let run_mem: Vec<f64> = run.iter().map(|point| point.mem).collect();
+            let (run_start, run_end) = (run_x[0], run_x[len - 1]);
+            let hover_dot_class = move || -> Option<SharedString> {
+                let inside = hover_ts.get().is_some_and(|ts| {
+                    let ts = ts as f64;
+                    ts >= run_start && ts <= run_end
+                });
+                Some(SharedString::from(if inside {
+                    "w-2.5 h-2.5 rounded-full border-2 border-popover"
+                } else {
+                    "hidden"
+                }))
+            };
             let cpu_rows =
                 Rows::from_columns(len, [("x".into(), run_x.clone()), ("cpu".into(), run_cpu)]);
             let mem_rows = Rows::from_columns(len, [("x".into(), run_x), ("mem".into(), run_mem)]);
@@ -842,7 +858,7 @@ fn chart_plot(inner: Rc<HistoryInner>, hover: Signal<Option<u32>>) -> impl IntoE
                     .curve(|| Curve::Linear)
                     .stroke_color(theme::cpu_color)
                     .stroke_width(px(1.0))
-                    .hover_dot_class("w-2.5 h-2.5 rounded-full border-2 border-popover")
+                    .hover_dot_class(hover_dot_class)
                     .hover_dot_style(hover_dot_style(theme::cpu_color))
                     .into_element(),
             );
@@ -854,7 +870,7 @@ fn chart_plot(inner: Rc<HistoryInner>, hover: Signal<Option<u32>>) -> impl IntoE
                     .curve(|| Curve::Linear)
                     .stroke_color(theme::mem_color)
                     .stroke_width(px(1.0))
-                    .hover_dot_class("w-2.5 h-2.5 rounded-full border-2 border-popover")
+                    .hover_dot_class(hover_dot_class)
                     .hover_dot_style(hover_dot_style(theme::mem_color))
                     .into_element(),
             );
@@ -939,6 +955,7 @@ fn chart_plot(inner: Rc<HistoryInner>, hover: Signal<Option<u32>>) -> impl IntoE
         }
     };
 
+    let hover_index_inner = Rc::clone(&inner);
     plot()
         .data(plot_data)
         .x(RowAccessor::key("x"))
@@ -960,7 +977,16 @@ fn chart_plot(inner: Rc<HistoryInner>, hover: Signal<Option<u32>>) -> impl IntoE
                 text: Some(SharedString::from(chart_description())),
             })
         })
-        .on_hover_change(move |index: &Option<u32>| hover.set(*index))
+        .on_hover_change(move |index: &Option<u32>| {
+            let ts = index.and_then(|idx| {
+                hover_index_inner
+                    .display_points()
+                    .get(idx as usize)
+                    .map(|point| point.ts)
+            });
+            hover_ts.set(ts);
+            hover.set(*index);
+        })
         .tooltip_placement(TooltipPlacement::Pointer)
         .tooltip_offset(px(12.0))
         .tooltip_content(hover_tooltip)
@@ -988,7 +1014,11 @@ fn chart_plot(inner: Rc<HistoryInner>, hover: Signal<Option<u32>>) -> impl IntoE
         )
 }
 
-fn history_body(inner: Rc<HistoryInner>, hover: Signal<Option<u32>>) -> impl IntoElement {
+fn history_body(
+    inner: Rc<HistoryInner>,
+    hover: Signal<Option<u32>>,
+    hover_ts: Signal<Option<i64>>,
+) -> impl IntoElement {
     let chart_cond = Rc::clone(&inner);
     let chart_then = Rc::clone(&inner);
     let chart = when(
@@ -996,7 +1026,7 @@ fn history_body(inner: Rc<HistoryInner>, hover: Signal<Option<u32>>) -> impl Int
             let _ = chart_cond.rev.get();
             chart_cond.has_chart()
         },
-        move || chart_plot(Rc::clone(&chart_then), hover),
+        move || chart_plot(Rc::clone(&chart_then), hover, hover_ts),
     );
     let status_inner = Rc::clone(&inner);
     let status = dynamic(move || chart_status_view(&status_inner));
@@ -1067,6 +1097,7 @@ pub(crate) fn history_view(lang: Signal<Language>, popup_width: f32) -> impl Int
         copy_seq: Cell::new(0),
     });
     let hover = signal(Option::<u32>::None);
+    let hover_ts = signal(Option::<i64>::None);
 
     let loop_inner = Rc::clone(&inner);
     spawn(async move {
@@ -1146,6 +1177,7 @@ pub(crate) fn history_view(lang: Signal<Language>, popup_width: f32) -> impl Int
                 press_inner.retry_attempts.set(0);
                 press_inner.bump_chart();
                 hover.set(None);
+                hover_ts.set(None);
                 press_inner.load_data();
             },
         ));
@@ -1277,7 +1309,7 @@ pub(crate) fn history_view(lang: Signal<Language>, popup_width: f32) -> impl Int
                 .child(copy_button),
         );
 
-    let body = history_body(Rc::clone(&inner), hover);
+    let body = history_body(Rc::clone(&inner), hover, hover_ts);
 
     let mut popup_backdrop = MacOsBackdrop::default();
     popup_backdrop.blending = MacOsBackdropBlending::BehindWindow;
