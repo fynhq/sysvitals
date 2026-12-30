@@ -9,10 +9,11 @@ use nsh_base::plot::{
     Scale, TickFormat, TooltipPlacement,
 };
 use nsh_base::{button, tooltip};
+use nsh_core::canvas::{CanvasTextAlign, CanvasTextBaseline};
 use nsh_core::element::desktop::current_window;
 use nsh_core::element::{RowAccessor, Rows};
 use nsh_core::prelude::*;
-use nsh_core::GlassEffect;
+use nsh_core::{GlassEffect, SvgPaint};
 use sysvitals_core::config_watch::ConfigWatcher;
 use sysvitals_core::format::format_percent;
 use sysvitals_core::i18n::{t, Language};
@@ -36,6 +37,8 @@ const POPUP_RADIUS: f32 = 12.0;
 const POPUP_PADDING: f32 = 16.0;
 const PLOT_LEFT_INSET: f32 = 32.0;
 const PLOT_RIGHT_INSET: f32 = 4.0;
+const AXIS_HEIGHT: f32 = 24.0;
+const AXIS_LABEL_TOP: f32 = 6.0;
 
 fn open_store_for_read(path: &std::path::Path) -> Result<Store, String> {
     let has_db = path
@@ -83,6 +86,11 @@ struct HistoryInner {
     first_data_logged: Cell<bool>,
     config_watcher: RefCell<ConfigWatcher>,
     plot_width: f32,
+    axis_shown: AnimatedValue,
+    axis_layout: AnimatedValue,
+    axis_rate: AnimatedValue,
+    axis_offset: AnimatedNode,
+    axis_epoch: Cell<Option<f64>>,
     rev: Signal<u64>,
     // Bumped only when the loaded buckets or their window change, so the chart's data props stay still across unrelated UI refreshes.
     chart_rev: Signal<u64>,
@@ -159,6 +167,41 @@ impl HistoryInner {
         }
     }
 
+    fn reset_axis_clock(&self) {
+        self.axis_epoch.set(None);
+        self.axis_shown.set(0.0);
+        self.axis_layout.set(0.0);
+    }
+
+    // Mirrors the plot's linear domain tween so the canvas x labels stay on the grid lines:
+    // the canvas records target positions and translates by the shown-to-target difference.
+    fn sync_axis_clock(&self, domain: [f64; 2]) {
+        let span = domain[1] - domain[0];
+        self.axis_rate.set(if span > 0.0 {
+            self.plot_width / span as f32
+        } else {
+            1.0
+        });
+        if !self.range.get().auto_refresh() {
+            return;
+        }
+        let Some(epoch) = self.axis_epoch.get() else {
+            self.axis_epoch.set(Some(domain[0]));
+            self.axis_shown.set(0.0);
+            self.axis_layout.set(0.0);
+            return;
+        };
+        let target = (domain[0] - epoch) as f32;
+        self.axis_layout.set(target);
+        if reduce_motion() {
+            self.axis_shown.set(target);
+        } else {
+            let _ = self
+                .axis_shown
+                .timing_with(target, Timing::new(UPDATE_DURATION_MS, Easing::Linear));
+        }
+    }
+
     fn set_live_window(&self, fetch: VisibleQuery, now_ms: i64) {
         let range = self.range.get();
         let domain = live_domain(range, now_ms);
@@ -167,15 +210,19 @@ impl HistoryInner {
             label: live_label(range, domain),
             domain,
         });
+        self.sync_axis_clock(domain);
     }
 
     fn set_static_window(&self, mut fetch: VisibleQuery) {
         trim_leading_gap(&mut fetch, &self.buckets.borrow());
+        let domain = [fetch.from as f64, fetch.to as f64];
         *self.window.borrow_mut() = Some(ChartWindow {
             fetch,
             label: fetch,
-            domain: [fetch.from as f64, fetch.to as f64],
+            domain,
         });
+        self.reset_axis_clock();
+        self.sync_axis_clock(domain);
     }
 
     fn advance_window(&self, now_ms: i64) {
@@ -320,8 +367,12 @@ impl HistoryInner {
             inner.loading.set(false);
             match loaded {
                 Ok(buckets) => {
+                    let fresh = !inner.has_chart();
                     let empty = buckets.is_empty();
                     *inner.buckets.borrow_mut() = buckets;
+                    if fresh {
+                        inner.reset_axis_clock();
+                    }
                     if live {
                         inner.set_live_window(query, now_ms());
                     } else {
@@ -475,26 +526,29 @@ fn copy_feedback() -> MotionSpec {
         )
 }
 
+struct AxisTick {
+    anchor: f32,
+    width: f32,
+    text: String,
+}
+
 fn chart_ticks(
     labels: &[(f32, String)],
     label_domain: (f64, f64),
     domain: (f64, f64),
     plot_width: f32,
-) -> (Vec<f64>, Vec<(f64, String)>) {
+) -> Vec<AxisTick> {
     let css = format!("{AXIS_LABEL_SIZE}px {}", theme::font_family_css());
     let widths: Vec<f32> = labels
         .iter()
         .map(|(_, text)| measure_text(&css, text).0)
         .collect();
     let (label_from, label_to) = label_domain;
-    let values: Vec<f64> = labels
-        .iter()
-        .map(|(frac, _)| label_from + f64::from(*frac) * (label_to - label_from))
-        .collect();
     let span = domain.1 - domain.0;
-    let anchors: Vec<f32> = values
+    let anchors: Vec<f32> = labels
         .iter()
-        .map(|value| {
+        .map(|(frac, _)| {
+            let value = label_from + f64::from(*frac) * (label_to - label_from);
             if span > 0.0 {
                 (((value - domain.0) / span) as f32 * plot_width).clamp(0.0, plot_width)
             } else {
@@ -503,16 +557,72 @@ fn chart_ticks(
         })
         .collect();
     let kept = fit_axis_labels(&anchors, &widths, AXIS_LABEL_GAP);
-    let mut ticks = Vec::new();
-    let mut texts = Vec::new();
-    for (keep, (value, (_, text))) in kept.into_iter().zip(values.into_iter().zip(labels.iter())) {
-        if !keep {
-            continue;
+    kept.into_iter()
+        .zip(anchors)
+        .zip(widths)
+        .zip(labels.iter())
+        .filter(|(((keep, _), _), _)| *keep)
+        .map(|(((_, anchor), width), (_, text))| AxisTick {
+            anchor,
+            width,
+            text: text.clone(),
+        })
+        .collect()
+}
+
+fn x_axis_view(inner: Rc<HistoryInner>) -> impl IntoElement {
+    let plot_width = inner.plot_width;
+    let css = format!("{AXIS_LABEL_SIZE}px {}", theme::font_family_css());
+    let offset = inner.axis_offset;
+    let draw_inner = Rc::clone(&inner);
+    let canvas = canvas(move || {
+        let _ = draw_inner.chart_rev.get();
+        let labels = draw_inner.axis_labels();
+        let label_domain = draw_inner.label_domain();
+        let domain = draw_inner.chart_domain();
+        let ticks = chart_ticks(&labels, label_domain, (domain[0], domain[1]), plot_width);
+        let tick_color = color(nsh_base::theme().foreground.opacity(0.3));
+        let mut painter = Painter::new()
+            .fill_style(tick_color)
+            .font(&css)
+            .text_baseline(CanvasTextBaseline::Top);
+        for tick in &ticks {
+            painter = painter.fill_rect(px(tick.anchor - 0.5), px(0.0), px(1.0), px(4.0));
         }
-        ticks.push(value);
-        texts.push((value, text.clone()));
-    }
-    (ticks, texts)
+        painter = painter
+            .fill_style_from_view(SvgPaint::CurrentColor)
+            .font(&css)
+            .text_baseline(CanvasTextBaseline::Top);
+        for tick in &ticks {
+            let half = tick.width * 0.5;
+            let (align, x) = if tick.anchor - half < 0.0 {
+                (CanvasTextAlign::Left, 0.0)
+            } else if tick.anchor + half > plot_width {
+                (CanvasTextAlign::Right, plot_width)
+            } else {
+                (CanvasTextAlign::Center, tick.anchor)
+            };
+            painter = painter
+                .text_align(align)
+                .fill_text(&tick.text, px(x), px(AXIS_LABEL_TOP));
+        }
+        painter
+    })
+    .absolute()
+    .left(px(0.0))
+    .top(px(0.0))
+    .w(px(plot_width + 2.0))
+    .h(px(AXIS_HEIGHT))
+    .text_color(dim)
+    .pointer_events(PointerEvents::None);
+    view()
+        .w(px(plot_width))
+        .h(px(AXIS_HEIGHT))
+        .relative()
+        .flex_none()
+        .text_color(dim)
+        .bind_translate_x(&offset)
+        .child(canvas)
 }
 
 fn legend_entry(
@@ -752,35 +862,6 @@ fn chart_plot(inner: Rc<HistoryInner>, hover: Signal<Option<u32>>) -> impl IntoE
         elements
     });
 
-    let tick_inner = Rc::clone(&inner);
-    let x_texts: Rc<RefCell<Vec<(f64, String)>>> = Rc::new(RefCell::new(Vec::new()));
-    let tick_texts = Rc::clone(&x_texts);
-    let plot_width = inner.plot_width;
-    let x_tick_values = move || -> Option<Vec<f64>> {
-        let _ = tick_inner.chart_rev.get();
-        let labels = tick_inner.axis_labels();
-        let label_domain = tick_inner.label_domain();
-        let domain = tick_inner.chart_domain();
-        let (ticks, texts) = chart_ticks(&labels, label_domain, (domain[0], domain[1]), plot_width);
-        *tick_texts.borrow_mut() = texts;
-        Some(ticks)
-    };
-    let format_texts = Rc::clone(&x_texts);
-    let x_tick_format = TickFormat::from_fn(move |value: f64, _| {
-        let texts = format_texts.borrow();
-        let best = texts
-            .iter()
-            .min_by(|a, b| {
-                (a.0 - value)
-                    .abs()
-                    .partial_cmp(&(b.0 - value).abs())
-                    .unwrap_or(std::cmp::Ordering::Equal)
-            })
-            .map(|(_, text)| text.clone())
-            .unwrap_or_default();
-        SharedString::from(best)
-    });
-
     let first_tooltip_inner = Rc::clone(&inner);
     let second_tooltip_inner = Rc::clone(&inner);
     let hover_tooltip = view()
@@ -905,15 +986,6 @@ fn chart_plot(inner: Rc<HistoryInner>, hover: Signal<Option<u32>>) -> impl IntoE
                 .label_style(axis_label_style())
                 .tick_class("w-1 h-px bg-foreground/30"),
         )
-        .child(
-            plot_axis()
-                .placement(AxisPlacement::Bottom)
-                .tick_values(x_tick_values)
-                .format(x_tick_format)
-                .label_class("pt-1.5")
-                .label_style(axis_label_style())
-                .tick_class("w-px h-1 bg-foreground/30"),
-        )
 }
 
 fn history_body(inner: Rc<HistoryInner>, hover: Signal<Option<u32>>) -> impl IntoElement {
@@ -928,6 +1000,7 @@ fn history_body(inner: Rc<HistoryInner>, hover: Signal<Option<u32>>) -> impl Int
     );
     let status_inner = Rc::clone(&inner);
     let status = dynamic(move || chart_status_view(&status_inner));
+    let axis_inner = Rc::clone(&inner);
     view()
         .flex_1()
         .w_full()
@@ -938,17 +1011,34 @@ fn history_body(inner: Rc<HistoryInner>, hover: Signal<Option<u32>>) -> impl Int
             view()
                 .flex_1()
                 .w_full()
-                .relative()
                 .flex_col()
-                .pl(px(PLOT_LEFT_INSET))
-                .pr(px(PLOT_RIGHT_INSET))
-                .pb(px(24.0))
-                .child(chart)
-                .child(status),
+                .child(
+                    view()
+                        .flex_1()
+                        .w_full()
+                        .relative()
+                        .flex_col()
+                        .pl(px(PLOT_LEFT_INSET))
+                        .pr(px(PLOT_RIGHT_INSET))
+                        .child(chart)
+                        .child(status),
+                )
+                .child(
+                    view()
+                        .w_full()
+                        .h(px(AXIS_HEIGHT))
+                        .pl(px(PLOT_LEFT_INSET))
+                        .pr(px(PLOT_RIGHT_INSET))
+                        .child(x_axis_view(axis_inner)),
+                ),
         )
 }
 
 pub(crate) fn history_view(lang: Signal<Language>, popup_width: f32) -> impl IntoElement {
+    let axis_shown = animated_value(0.0);
+    let axis_layout = animated_value(0.0);
+    let axis_rate = animated_value(0.0);
+    let axis_offset = axis_layout.sub(&axis_shown).mul(&axis_rate);
     let inner = Rc::new(HistoryInner {
         lang,
         range: signal(TimeRange::Min5),
@@ -965,6 +1055,11 @@ pub(crate) fn history_view(lang: Signal<Language>, popup_width: f32) -> impl Int
         config_watcher: RefCell::new(ConfigWatcher::new().without_retry()),
         plot_width: (popup_width - 2.0 * POPUP_PADDING - PLOT_LEFT_INSET - PLOT_RIGHT_INSET)
             .max(1.0),
+        axis_shown,
+        axis_layout,
+        axis_rate,
+        axis_offset,
+        axis_epoch: Cell::new(None),
         rev: signal(0u64),
         chart_rev: signal(0u64),
         copied: signal(false),
@@ -1044,6 +1139,7 @@ pub(crate) fn history_view(lang: Signal<Language>, popup_width: f32) -> impl Int
                 press_inner.buckets.borrow_mut().clear();
                 *press_inner.query.borrow_mut() = None;
                 *press_inner.window.borrow_mut() = None;
+                press_inner.reset_axis_clock();
                 press_inner.error.set(false);
                 press_inner.data_error_logged.set(false);
                 *press_inner.retry_at.borrow_mut() = None;
