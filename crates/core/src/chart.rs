@@ -72,6 +72,13 @@ pub struct ChartPoint {
     pub has_data: bool,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PlotPoint {
+    pub ts: f64,
+    pub cpu: f64,
+    pub mem: f64,
+}
+
 #[derive(Debug, Clone, Copy)]
 pub struct VisibleQuery {
     pub from: i64,
@@ -145,6 +152,54 @@ pub fn data_runs(points: &[ChartPoint]) -> Vec<std::ops::Range<usize>> {
         runs.push(first..points.len());
     }
     runs
+}
+
+// Real runs clipped to the shown window: an end between two points takes the linearly
+// interpolated value at the edge, gaps stay gaps, and runs shorter than a segment drop.
+pub fn clipped_runs(points: &[ChartPoint], from: f64, to: f64) -> Vec<Vec<PlotPoint>> {
+    if from.is_nan() || to.is_nan() || to < from {
+        return Vec::new();
+    }
+    let mut out = Vec::new();
+    for range in data_runs(points) {
+        let run = &points[range];
+        let ts = |point: &ChartPoint| point.ts as f64;
+        if run.is_empty() || ts(&run[run.len() - 1]) < from || ts(&run[0]) > to {
+            continue;
+        }
+        let mut clipped = Vec::with_capacity(run.len() + 2);
+        let first_inside = run.partition_point(|point| ts(point) < from);
+        if first_inside > 0 && ts(&run[first_inside]) > from {
+            let (a, b) = (&run[first_inside - 1], &run[first_inside]);
+            let f = (from - ts(a)) / (ts(b) - ts(a));
+            clipped.push(PlotPoint {
+                ts: from,
+                cpu: a.cpu + (b.cpu - a.cpu) * f,
+                mem: a.mem + (b.mem - a.mem) * f,
+            });
+        }
+        let last_inside = run.partition_point(|point| ts(point) <= to);
+        for point in &run[first_inside..last_inside] {
+            clipped.push(PlotPoint {
+                ts: ts(point),
+                cpu: point.cpu,
+                mem: point.mem,
+            });
+        }
+        if last_inside > 0 && last_inside < run.len() && ts(&run[last_inside - 1]) < to {
+            let (a, b) = (&run[last_inside - 1], &run[last_inside]);
+            let f = (to - ts(a)) / (ts(b) - ts(a));
+            clipped.push(PlotPoint {
+                ts: to,
+                cpu: a.cpu + (b.cpu - a.cpu) * f,
+                mem: a.mem + (b.mem - a.mem) * f,
+            });
+        }
+        if clipped.len() >= 2 {
+            out.push(clipped);
+        }
+    }
+    out
 }
 
 // The curve starts at the first real bucket instead of padding leading empty slots.
@@ -466,6 +521,112 @@ mod tests {
         assert_eq!(data_runs(&points), vec![1..2, 3..4]);
         assert!(data_runs(&[]).is_empty());
         assert!(data_runs(&points[..1]).is_empty());
+    }
+
+    #[test]
+    fn clipped_runs_interpolate_edges_and_keep_gaps() {
+        let query = VisibleQuery {
+            from: 0,
+            to: 60,
+            bucket: 10,
+        };
+        let buckets = vec![
+            bucket(0, 0.0, 10.0),
+            bucket(10, 10.0, 20.0),
+            bucket(20, 20.0, 30.0),
+            bucket(40, 40.0, 50.0),
+            bucket(50, 50.0, 60.0),
+        ];
+        let points = points(query, &buckets);
+        let runs = clipped_runs(&points, 5.0, 45.0);
+        assert_eq!(
+            runs,
+            vec![
+                vec![
+                    PlotPoint {
+                        ts: 5.0,
+                        cpu: 5.0,
+                        mem: 15.0,
+                    },
+                    PlotPoint {
+                        ts: 10.0,
+                        cpu: 10.0,
+                        mem: 20.0,
+                    },
+                    PlotPoint {
+                        ts: 20.0,
+                        cpu: 20.0,
+                        mem: 30.0,
+                    },
+                ],
+                vec![
+                    PlotPoint {
+                        ts: 40.0,
+                        cpu: 40.0,
+                        mem: 50.0,
+                    },
+                    PlotPoint {
+                        ts: 45.0,
+                        cpu: 45.0,
+                        mem: 55.0,
+                    },
+                ],
+            ]
+        );
+    }
+
+    #[test]
+    fn clipped_runs_keep_exact_edges_and_drop_short_runs() {
+        let query = VisibleQuery {
+            from: 0,
+            to: 20,
+            bucket: 10,
+        };
+        let points = points(
+            query,
+            &[
+                bucket(0, 0.0, 0.0),
+                bucket(10, 10.0, 10.0),
+                bucket(20, 20.0, 20.0),
+            ],
+        );
+        assert_eq!(
+            clipped_runs(&points, 10.0, 20.0),
+            vec![vec![
+                PlotPoint {
+                    ts: 10.0,
+                    cpu: 10.0,
+                    mem: 10.0,
+                },
+                PlotPoint {
+                    ts: 20.0,
+                    cpu: 20.0,
+                    mem: 20.0,
+                },
+            ]]
+        );
+        let partial = clipped_runs(&points, 5.0, 15.0);
+        assert_eq!(partial.len(), 1);
+        assert_eq!(partial[0].len(), 3);
+        assert_eq!(
+            partial[0][0],
+            PlotPoint {
+                ts: 5.0,
+                cpu: 5.0,
+                mem: 5.0,
+            }
+        );
+        assert_eq!(
+            partial[0][2],
+            PlotPoint {
+                ts: 15.0,
+                cpu: 15.0,
+                mem: 15.0,
+            }
+        );
+        assert!(clipped_runs(&points, 0.0, 0.0).is_empty());
+        assert!(clipped_runs(&points, 30.0, 40.0).is_empty());
+        assert!(clipped_runs(&points, 10.0, 5.0).is_empty());
     }
 
     #[test]

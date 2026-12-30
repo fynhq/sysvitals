@@ -20,10 +20,10 @@ use sysvitals_core::store::{floor_to_grid, Bucket, Store};
 use sysvitals_support::{log_event, log_sanitize_issues, poll_config, ConfigEvent};
 
 use crate::chart::{
-    axis_labels, build_csv, data_runs, fit_axis_labels, fmt_date_time, format_ts_full,
-    local_offset_at, points, query_buckets, trim_leading_gap, TimeRange, VisibleQuery,
-    AXIS_LABEL_GAP, AXIS_LABEL_SIZE, REFRESH_INTERVAL, X_TICK_COUNT, Y_AXIS_MAX, Y_AXIS_MIN,
-    Y_TICK_COUNT,
+    axis_labels, build_csv, clipped_runs, fit_axis_labels, fmt_date_time, format_ts_full,
+    live_domain, live_label, local_offset_at, points, query_buckets, trim_leading_gap, TimeRange,
+    VisibleQuery, AXIS_LABEL_GAP, AXIS_LABEL_SIZE, DATA_RELOAD_INTERVAL, SLIDE_INTERVAL,
+    UPDATE_DURATION_MS, X_TICK_COUNT, Y_AXIS_MAX, Y_AXIS_MIN, Y_TICK_COUNT,
 };
 use crate::host::is_quit_shortcut;
 use crate::icons;
@@ -54,6 +54,20 @@ fn static_retry_delay(attempts: u32) -> Duration {
     Duration::from_millis(STEPS_MS[(attempts as usize).min(STEPS_MS.len() - 1)])
 }
 
+fn now_ms() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis() as i64)
+        .unwrap_or(0)
+}
+
+#[derive(Clone, Copy)]
+struct ChartWindow {
+    fetch: VisibleQuery,
+    label: VisibleQuery,
+    domain: [f64; 2],
+}
+
 struct HistoryInner {
     lang: Signal<Language>,
     range: Signal<TimeRange>,
@@ -61,7 +75,7 @@ struct HistoryInner {
     loading: Cell<bool>,
     error: Cell<bool>,
     query: RefCell<Option<VisibleQuery>>,
-    loaded_query: RefCell<Option<VisibleQuery>>,
+    window: RefCell<Option<ChartWindow>>,
     load_seq: Cell<u64>,
     retry_at: RefCell<Option<Instant>>,
     retry_attempts: Cell<u32>,
@@ -96,17 +110,23 @@ impl HistoryInner {
     }
 
     fn has_chart(&self) -> bool {
-        self.loaded_query
+        self.window
             .borrow()
-            .is_some_and(|query| query.to >= query.from)
+            .is_some_and(|window| window.domain[1] >= window.domain[0])
             && !self.buckets.borrow().is_empty()
     }
 
     fn chart_domain(&self) -> [f64; 2] {
-        match *self.loaded_query.borrow() {
-            Some(query) if query.to >= query.from => [query.from as f64, query.to as f64],
+        match *self.window.borrow() {
+            Some(window) if window.domain[1] >= window.domain[0] => window.domain,
             _ => [0.0, 0.0],
         }
+    }
+
+    fn label_domain(&self) -> (f64, f64) {
+        self.window.borrow().map_or((0.0, 0.0), |window| {
+            (window.label.from as f64, window.label.to as f64)
+        })
     }
 
     fn chart_status(&self) -> ChartStatus {
@@ -121,18 +141,55 @@ impl HistoryInner {
         }
     }
 
-    fn visible_query(&self, now: i64) -> VisibleQuery {
+    fn visible_query(&self, now_ms: i64) -> VisibleQuery {
         let range = self.range.get();
-        // Floor to the bucket grid so the window slides continuously per refresh instead of
-        // shifting a whole label step at every minute boundary.
         let bucket = range.bucket_secs();
-        let start = now - range.seconds();
+        let now = now_ms.div_euclid(1000);
+        // Fetch from the bucket slot at the displayed start so the line can be clipped onto a sliding edge.
+        let start = if range.auto_refresh() {
+            live_domain(range, now_ms)[0].floor() as i64
+        } else {
+            now - range.seconds()
+        };
         let offset = local_offset_at(start);
         VisibleQuery {
             from: floor_to_grid(start, bucket, offset),
             to: now,
             bucket,
         }
+    }
+
+    fn set_live_window(&self, fetch: VisibleQuery, now_ms: i64) {
+        let range = self.range.get();
+        let domain = live_domain(range, now_ms);
+        *self.window.borrow_mut() = Some(ChartWindow {
+            fetch,
+            label: live_label(range, domain),
+            domain,
+        });
+    }
+
+    fn set_static_window(&self, mut fetch: VisibleQuery) {
+        trim_leading_gap(&mut fetch, &self.buckets.borrow());
+        *self.window.borrow_mut() = Some(ChartWindow {
+            fetch,
+            label: fetch,
+            domain: [fetch.from as f64, fetch.to as f64],
+        });
+    }
+
+    fn advance_window(&self, now_ms: i64) {
+        if !self.range.get().auto_refresh() || self.error.get() {
+            return;
+        }
+        let Some(fetch) = self.window.borrow().map(|window| window.fetch) else {
+            return;
+        };
+        if self.buckets.borrow().is_empty() {
+            return;
+        }
+        self.set_live_window(fetch, now_ms);
+        self.bump_chart();
     }
 
     fn log_data_error(&self, message: String) {
@@ -166,27 +223,52 @@ impl HistoryInner {
     }
 
     fn points(&self) -> Vec<crate::chart::ChartPoint> {
-        let query = *self.loaded_query.borrow();
-        query.map_or_else(Vec::new, |query| points(query, &self.buckets.borrow()))
+        let Some(window) = *self.window.borrow() else {
+            return Vec::new();
+        };
+        points(window.fetch, &self.buckets.borrow())
+    }
+
+    fn display_points(&self) -> Vec<crate::chart::ChartPoint> {
+        let Some(window) = *self.window.borrow() else {
+            return Vec::new();
+        };
+        let (from, to) = (window.domain[0], window.domain[1]);
+        let mut started = false;
+        points(window.fetch, &self.buckets.borrow())
+            .into_iter()
+            .filter(|point| {
+                started |= point.has_data;
+                started && point.ts as f64 >= from && point.ts as f64 <= to
+            })
+            .collect()
     }
 
     fn axis_labels(&self) -> Vec<(f32, String)> {
-        let query = *self.loaded_query.borrow();
-        query.map_or_else(Vec::new, |query| {
-            axis_labels(
-                self.range.get(),
-                query,
-                &self.buckets.borrow(),
-                X_TICK_COUNT,
-            )
+        let Some(window) = *self.window.borrow() else {
+            return Vec::new();
+        };
+        axis_labels(
+            self.range.get(),
+            window.label,
+            &self.buckets.borrow(),
+            X_TICK_COUNT,
+        )
+    }
+
+    fn has_visible_buckets(&self) -> bool {
+        let Some(window) = *self.window.borrow() else {
+            return false;
+        };
+        let (from, to) = (window.domain[0], window.domain[1]);
+        self.buckets.borrow().iter().any(|bucket| {
+            let ts = bucket.ts as f64;
+            ts >= from && ts <= to
         })
     }
 
     fn copy_available(&self) -> bool {
-        !self.loading.get()
-            && !self.error.get()
-            && self.loaded_query.borrow().is_some()
-            && !self.buckets.borrow().is_empty()
+        !self.loading.get() && !self.error.get() && self.has_visible_buckets()
     }
 
     fn copy_hint_key(&self) -> &'static str {
@@ -214,11 +296,8 @@ impl HistoryInner {
             self.retry_attempts.set(0);
         }
         let background_retry = !range_changed && self.retry_at.borrow_mut().take().is_some();
-        let now = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map(|d| d.as_secs() as i64)
-            .unwrap_or(0);
-        let query = self.visible_query(now);
+        let live = self.range.get().auto_refresh();
+        let query = self.visible_query(now_ms());
         *self.query.borrow_mut() = Some(query);
         let seq = self.load_seq.get().wrapping_add(1);
         self.load_seq.set(seq);
@@ -243,10 +322,10 @@ impl HistoryInner {
                 Ok(buckets) => {
                     let empty = buckets.is_empty();
                     *inner.buckets.borrow_mut() = buckets;
-                    *inner.loaded_query.borrow_mut() = Some(query);
-                    if let Some(loaded) = inner.loaded_query.borrow_mut().as_mut() {
-                        let buckets = inner.buckets.borrow();
-                        trim_leading_gap(loaded, &buckets);
+                    if live {
+                        inner.set_live_window(query, now_ms());
+                    } else {
+                        inner.set_static_window(query);
                     }
                     inner.error.set(false);
                     inner.data_error_logged.set(false);
@@ -262,7 +341,7 @@ impl HistoryInner {
                             ),
                         );
                     }
-                    if empty && !inner.range.get().auto_refresh() {
+                    if empty && !live {
                         inner.arm_static_retry();
                     } else {
                         *inner.retry_at.borrow_mut() = None;
@@ -272,7 +351,7 @@ impl HistoryInner {
                 Err(e) => {
                     inner.error.set(true);
                     inner.log_data_error(format!("history: query failed: {e}"));
-                    if !inner.range.get().auto_refresh() {
+                    if !live {
                         inner.arm_static_retry();
                     }
                 }
@@ -303,7 +382,20 @@ impl HistoryInner {
             self.schedule_copied_reset();
             return;
         }
-        let buckets = self.buckets.borrow().clone();
+        let Some(window) = *self.window.borrow() else {
+            return;
+        };
+        let (from, to) = (window.domain[0], window.domain[1]);
+        let buckets: Vec<Bucket> = self
+            .buckets
+            .borrow()
+            .iter()
+            .copied()
+            .filter(|bucket| {
+                let ts = bucket.ts as f64;
+                ts >= from && ts <= to
+            })
+            .collect();
         let rows = buckets.len();
         let csv = build_csv(&buckets, lang);
         let inner = Rc::clone(self);
@@ -365,8 +457,9 @@ fn chart_motion() -> PlotMotion {
         enter: Some(Timing::new(110.0, Easing::EaseOut)),
         exit: Some(Timing::new(90.0, Easing::EaseIn)),
         appear: Some(Timing::new(320.0, Easing::Bezier(0.16, 1.0, 0.3, 1.0))),
-        // The x domain slides with each refresh, so the curves and their tick labels glide to the new window instead of jumping.
-        update: Some(Timing::new(520.0, Easing::Bezier(0.22, 1.0, 0.36, 1.0))),
+        // Each slide tick retargets the domain; a linear move a little longer than the tick keeps
+        // the curves gliding between ticks instead of easing to a stop.
+        update: Some(Timing::new(UPDATE_DURATION_MS, Easing::Linear)),
     }
 }
 
@@ -384,6 +477,7 @@ fn copy_feedback() -> MotionSpec {
 
 fn chart_ticks(
     labels: &[(f32, String)],
+    label_domain: (f64, f64),
     domain: (f64, f64),
     plot_width: f32,
 ) -> (Vec<f64>, Vec<(f64, String)>) {
@@ -392,16 +486,29 @@ fn chart_ticks(
         .iter()
         .map(|(_, text)| measure_text(&css, text).0)
         .collect();
-    let anchors: Vec<f32> = labels.iter().map(|(frac, _)| frac * plot_width).collect();
+    let (label_from, label_to) = label_domain;
+    let values: Vec<f64> = labels
+        .iter()
+        .map(|(frac, _)| label_from + f64::from(*frac) * (label_to - label_from))
+        .collect();
+    let span = domain.1 - domain.0;
+    let anchors: Vec<f32> = values
+        .iter()
+        .map(|value| {
+            if span > 0.0 {
+                (((value - domain.0) / span) as f32 * plot_width).clamp(0.0, plot_width)
+            } else {
+                0.0
+            }
+        })
+        .collect();
     let kept = fit_axis_labels(&anchors, &widths, AXIS_LABEL_GAP);
-    let (from, to) = domain;
     let mut ticks = Vec::new();
     let mut texts = Vec::new();
-    for (keep, (frac, text)) in kept.into_iter().zip(labels.iter()) {
+    for (keep, (value, (_, text))) in kept.into_iter().zip(values.into_iter().zip(labels.iter())) {
         if !keep {
             continue;
         }
-        let value = from + f64::from(*frac) * (to - from);
         ticks.push(value);
         texts.push((value, text.clone()));
     }
@@ -583,7 +690,7 @@ fn chart_plot(inner: Rc<HistoryInner>, hover: Signal<Option<u32>>) -> impl IntoE
     let data_inner = Rc::clone(&inner);
     let plot_data = move || -> Rows {
         let _ = data_inner.chart_rev.get();
-        let pts = data_inner.points();
+        let pts = data_inner.display_points();
         let n = pts.len();
         let xs: Vec<f64> = pts.iter().map(|p| p.ts as f64).collect();
         let cpus: Vec<f64> = pts.iter().map(|p| p.cpu).collect();
@@ -606,16 +713,14 @@ fn chart_plot(inner: Rc<HistoryInner>, hover: Signal<Option<u32>>) -> impl IntoE
     let lines_inner = Rc::clone(&inner);
     let lines = dynamic(move || -> Vec<AnyElement> {
         let _ = lines_inner.chart_rev.get();
+        let domain = lines_inner.chart_domain();
         let pts = lines_inner.points();
         let mut elements = Vec::new();
-        for run in data_runs(&pts) {
-            if run.len() < 2 {
-                continue;
-            }
+        for run in clipped_runs(&pts, domain[0], domain[1]) {
             let len = run.len();
-            let run_x: Vec<f64> = run.clone().map(|i| pts[i].ts as f64).collect();
-            let run_cpu: Vec<f64> = run.clone().map(|i| pts[i].cpu).collect();
-            let run_mem: Vec<f64> = run.clone().map(|i| pts[i].mem).collect();
+            let run_x: Vec<f64> = run.iter().map(|point| point.ts).collect();
+            let run_cpu: Vec<f64> = run.iter().map(|point| point.cpu).collect();
+            let run_mem: Vec<f64> = run.iter().map(|point| point.mem).collect();
             let cpu_rows =
                 Rows::from_columns(len, [("x".into(), run_x.clone()), ("cpu".into(), run_cpu)]);
             let mem_rows = Rows::from_columns(len, [("x".into(), run_x), ("mem".into(), run_mem)]);
@@ -654,8 +759,9 @@ fn chart_plot(inner: Rc<HistoryInner>, hover: Signal<Option<u32>>) -> impl IntoE
     let x_tick_values = move || -> Option<Vec<f64>> {
         let _ = tick_inner.chart_rev.get();
         let labels = tick_inner.axis_labels();
+        let label_domain = tick_inner.label_domain();
         let domain = tick_inner.chart_domain();
-        let (ticks, texts) = chart_ticks(&labels, (domain[0], domain[1]), plot_width);
+        let (ticks, texts) = chart_ticks(&labels, label_domain, (domain[0], domain[1]), plot_width);
         *tick_texts.borrow_mut() = texts;
         Some(ticks)
     };
@@ -683,10 +789,11 @@ fn chart_plot(inner: Rc<HistoryInner>, hover: Signal<Option<u32>>) -> impl IntoE
         .child(
             text(move || {
                 let _ = first_tooltip_inner.rev.get();
+                let _ = first_tooltip_inner.chart_rev.get();
                 let idx = hover.get();
                 idx.and_then(|idx| {
                     first_tooltip_inner
-                        .points()
+                        .display_points()
                         .get(idx as usize)
                         .map(|p| format_ts_full(p.ts))
                 })
@@ -698,26 +805,30 @@ fn chart_plot(inner: Rc<HistoryInner>, hover: Signal<Option<u32>>) -> impl IntoE
         .child(
             text(move || {
                 let _ = second_tooltip_inner.rev.get();
+                let _ = second_tooltip_inner.chart_rev.get();
                 let lang = second_tooltip_inner.lang.get();
                 let idx = hover.get();
                 idx.and_then(|idx| {
-                    second_tooltip_inner.points().get(idx as usize).map(|p| {
-                        let cpu = if p.has_data {
-                            format!("{:.1}%", p.cpu)
-                        } else {
-                            "--".to_string()
-                        };
-                        let mem = if p.has_data {
-                            format!("{:.1}%", p.mem)
-                        } else {
-                            "--".to_string()
-                        };
-                        format!(
-                            "{} {cpu}  {} {mem}",
-                            t(lang, "chart.cpu"),
-                            t(lang, "chart.mem")
-                        )
-                    })
+                    second_tooltip_inner
+                        .display_points()
+                        .get(idx as usize)
+                        .map(|p| {
+                            let cpu = if p.has_data {
+                                format!("{:.1}%", p.cpu)
+                            } else {
+                                "--".to_string()
+                            };
+                            let mem = if p.has_data {
+                                format!("{:.1}%", p.mem)
+                            } else {
+                                "--".to_string()
+                            };
+                            format!(
+                                "{} {cpu}  {} {mem}",
+                                t(lang, "chart.cpu"),
+                                t(lang, "chart.mem")
+                            )
+                        })
                 })
                 .unwrap_or_default()
             })
@@ -845,7 +956,7 @@ pub(crate) fn history_view(lang: Signal<Language>, popup_width: f32) -> impl Int
         loading: Cell::new(true),
         error: Cell::new(false),
         query: RefCell::new(None),
-        loaded_query: RefCell::new(None),
+        window: RefCell::new(None),
         load_seq: Cell::new(0),
         retry_at: RefCell::new(None),
         retry_attempts: Cell::new(0),
@@ -871,8 +982,9 @@ pub(crate) fn history_view(lang: Signal<Language>, popup_width: f32) -> impl Int
             "INFO",
             &format!("history: window created at {}ms", crate::elapsed_ms()),
         );
+        let mut last_reload = Instant::now();
         loop {
-            timer(REFRESH_INTERVAL).await;
+            timer(SLIDE_INTERVAL).await;
             let config_changed = loop_inner.reload_config();
             let live = loop_inner.range.get().auto_refresh();
             let retry_due = !live
@@ -880,10 +992,16 @@ pub(crate) fn history_view(lang: Signal<Language>, popup_width: f32) -> impl Int
                     .retry_at
                     .borrow()
                     .is_some_and(|at| Instant::now() >= at);
-            if live || retry_due {
+            if live {
+                if last_reload.elapsed() >= DATA_RELOAD_INTERVAL {
+                    last_reload = Instant::now();
+                    loop_inner.load_data();
+                }
+                loop_inner.advance_window(now_ms());
+            } else if retry_due {
                 loop_inner.load_data();
             }
-            if live || config_changed {
+            if config_changed {
                 loop_inner.bump();
             }
         }
@@ -925,7 +1043,7 @@ pub(crate) fn history_view(lang: Signal<Language>, popup_width: f32) -> impl Int
                 press_inner.range.set(r);
                 press_inner.buckets.borrow_mut().clear();
                 *press_inner.query.borrow_mut() = None;
-                *press_inner.loaded_query.borrow_mut() = None;
+                *press_inner.window.borrow_mut() = None;
                 press_inner.error.set(false);
                 press_inner.data_error_logged.set(false);
                 *press_inner.retry_at.borrow_mut() = None;
