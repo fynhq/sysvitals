@@ -22,9 +22,10 @@ use sysvitals_support::{log_event, log_sanitize_issues, poll_config, ConfigEvent
 
 use crate::chart::{
     axis_labels, build_csv, fit_axis_labels, fmt_date_time, format_ts_full, live_domain,
-    live_label, local_offset_at, points, query_buckets, smoothed_runs, trim_leading_gap, TimeRange,
-    VisibleQuery, AXIS_LABEL_GAP, AXIS_LABEL_SIZE, DATA_RELOAD_INTERVAL, SLIDE_INTERVAL,
-    UPDATE_DURATION_MS, X_TICK_COUNT, Y_AXIS_MAX, Y_AXIS_MIN, Y_TICK_COUNT,
+    live_domain_ending, live_label, local_offset_at, points, query_buckets, range_fade_in,
+    range_transition_ms, smoothed_runs, trim_leading_gap, ChartPoint, LiveClock, TimeRange,
+    VisibleQuery, AXIS_LABEL_GAP, AXIS_LABEL_SIZE, CHART_FPS, DATA_RELOAD_INTERVAL, RANGE_HOLD_MS,
+    SLIDE_INTERVAL, UPDATE_DURATION_MS, X_TICK_COUNT, Y_AXIS_MAX, Y_AXIS_MIN, Y_TICK_COUNT,
 };
 use crate::host::is_quit_shortcut;
 use crate::icons;
@@ -66,9 +67,29 @@ fn now_ms() -> i64 {
 
 #[derive(Clone, Copy)]
 struct ChartWindow {
+    range: TimeRange,
     fetch: VisibleQuery,
     label: VisibleQuery,
     domain: [f64; 2],
+}
+
+#[derive(Clone)]
+struct ChartSnapshot {
+    buckets: Vec<Bucket>,
+    window: ChartWindow,
+}
+
+struct PendingSwitch {
+    id: u64,
+    target: TimeRange,
+}
+
+struct RangeTransition {
+    id: u64,
+    outgoing: Rc<ChartSnapshot>,
+    from: [f64; 2],
+    to: [f64; 2],
+    duration_ms: f32,
 }
 
 struct HistoryInner {
@@ -79,6 +100,10 @@ struct HistoryInner {
     error: Cell<bool>,
     query: RefCell<Option<VisibleQuery>>,
     window: RefCell<Option<ChartWindow>>,
+    live_clock: Cell<LiveClock>,
+    pending: RefCell<Option<PendingSwitch>>,
+    transition: RefCell<Option<RangeTransition>>,
+    switch_seq: Cell<u64>,
     load_seq: Cell<u64>,
     retry_at: RefCell<Option<Instant>>,
     retry_attempts: Cell<u32>,
@@ -91,6 +116,13 @@ struct HistoryInner {
     axis_rate: AnimatedValue,
     axis_offset: AnimatedNode,
     axis_epoch: Cell<Option<f64>>,
+    zoom_progress: AnimatedValue,
+    zoom_ease: AnimatedNode,
+    new_alpha: AnimatedNode,
+    old_alpha: AnimatedNode,
+    anim_zero: AnimatedValue,
+    transition_rev: Signal<u64>,
+    zoom_armed: Signal<bool>,
     rev: Signal<u64>,
     // Bumped only when the loaded buckets or their window change, so the chart's data props stay still across unrelated UI refreshes.
     chart_rev: Signal<u64>,
@@ -117,11 +149,21 @@ impl HistoryInner {
             .set(self.chart_rev.get_untracked().wrapping_add(1));
     }
 
+    fn switching(&self) -> bool {
+        self.pending.borrow().is_some() || self.transition.borrow().is_some()
+    }
+
     fn has_chart(&self) -> bool {
         self.window
             .borrow()
             .is_some_and(|window| window.domain[1] >= window.domain[0])
-            && !self.buckets.borrow().is_empty()
+            && (!self.buckets.borrow().is_empty() || self.switching())
+    }
+
+    fn displayed_range(&self) -> TimeRange {
+        self.window
+            .borrow()
+            .map_or(self.range.get_untracked(), |window| window.range)
     }
 
     fn chart_domain(&self) -> [f64; 2] {
@@ -138,6 +180,12 @@ impl HistoryInner {
     }
 
     fn chart_status(&self) -> ChartStatus {
+        if self.transition.borrow().is_some() {
+            return ChartStatus::Ready;
+        }
+        if self.pending.borrow().is_some() && !self.error.get() {
+            return ChartStatus::Ready;
+        }
         if self.loading.get() {
             ChartStatus::Loading
         } else if self.error.get() {
@@ -149,13 +197,23 @@ impl HistoryInner {
         }
     }
 
+    fn live_domain_now(&self, range: TimeRange, now_ms: i64) -> [f64; 2] {
+        let clock = self.live_clock.get();
+        let end_ms = clock
+            .interval_ms()
+            .filter(|interval| *interval == range.bucket_secs().max(1) * 1000)
+            .and_then(|_| clock.end_ms(Instant::now()))
+            .unwrap_or_else(|| live_domain(range, now_ms)[1] * 1000.0);
+        live_domain_ending(range, end_ms)
+    }
+
     fn visible_query(&self, now_ms: i64) -> VisibleQuery {
         let range = self.range.get();
         let bucket = range.bucket_secs();
         let now = now_ms.div_euclid(1000);
         // Fetch from the bucket slot at the displayed start so the line can be clipped onto a sliding edge.
         let start = if range.auto_refresh() {
-            live_domain(range, now_ms)[0].floor() as i64
+            self.live_domain_now(range, now_ms)[0].floor() as i64
         } else {
             now - range.seconds()
         };
@@ -196,16 +254,22 @@ impl HistoryInner {
         if reduce_motion() {
             self.axis_shown.set(target);
         } else {
-            let _ = self
-                .axis_shown
-                .timing_with(target, Timing::new(UPDATE_DURATION_MS, Easing::Linear));
+            let _ = self.axis_shown.timing_with(
+                target,
+                Timing::new(UPDATE_DURATION_MS, Easing::Linear).frame_rate(CHART_FPS),
+            );
         }
     }
 
-    fn set_live_window(&self, fetch: VisibleQuery, now_ms: i64) {
-        let range = self.range.get();
-        let domain = live_domain(range, now_ms);
+    fn set_live_window(&self, range: TimeRange, query: VisibleQuery, now_ms: i64) {
+        let domain = self.live_domain_now(range, now_ms);
+        let fetch = VisibleQuery {
+            from: query.from,
+            to: query.to.min(domain[1].ceil() as i64 + 5).max(query.from),
+            bucket: query.bucket.max(1),
+        };
         *self.window.borrow_mut() = Some(ChartWindow {
+            range,
             fetch,
             label: live_label(range, domain),
             domain,
@@ -213,10 +277,11 @@ impl HistoryInner {
         self.sync_axis_clock(domain);
     }
 
-    fn set_static_window(&self, mut fetch: VisibleQuery) {
+    fn set_static_window(&self, range: TimeRange, mut fetch: VisibleQuery) {
         trim_leading_gap(&mut fetch, &self.buckets.borrow());
         let domain = [fetch.from as f64, fetch.to as f64];
         *self.window.borrow_mut() = Some(ChartWindow {
+            range,
             fetch,
             label: fetch,
             domain,
@@ -226,17 +291,38 @@ impl HistoryInner {
     }
 
     fn advance_window(&self, now_ms: i64) {
-        if !self.range.get().auto_refresh() || self.error.get() {
+        if !self.range.get().auto_refresh() || self.error.get() || self.switching() {
             return;
         }
-        let Some(fetch) = self.window.borrow().map(|window| window.fetch) else {
+        let range = self.range.get();
+        let Some(window) = *self.window.borrow() else {
             return;
         };
-        if self.buckets.borrow().is_empty() {
+        if window.range != range || self.buckets.borrow().is_empty() {
             return;
         }
-        self.set_live_window(fetch, now_ms);
+        let domain = self.live_domain_now(range, now_ms);
+        if (domain[0] - window.domain[0]).abs() < 1e-9
+            && (domain[1] - window.domain[1]).abs() < 1e-9
+        {
+            return;
+        }
+        *self.window.borrow_mut() = Some(ChartWindow {
+            range,
+            fetch: window.fetch,
+            label: live_label(range, domain),
+            domain,
+        });
+        self.sync_axis_clock(domain);
         self.bump_chart();
+    }
+
+    fn current_snapshot(&self) -> Option<ChartSnapshot> {
+        let window = (*self.window.borrow())?;
+        Some(ChartSnapshot {
+            buckets: self.buckets.borrow().clone(),
+            window,
+        })
     }
 
     fn log_data_error(&self, message: String) {
@@ -296,7 +382,7 @@ impl HistoryInner {
             return Vec::new();
         };
         axis_labels(
-            self.range.get(),
+            window.range,
             window.label,
             &self.buckets.borrow(),
             X_TICK_COUNT,
@@ -315,7 +401,7 @@ impl HistoryInner {
     }
 
     fn copy_available(&self) -> bool {
-        !self.loading.get() && !self.error.get() && self.has_visible_buckets()
+        !self.switching() && !self.loading.get() && !self.error.get() && self.has_visible_buckets()
     }
 
     fn copy_hint_key(&self) -> &'static str {
@@ -323,6 +409,8 @@ impl HistoryInner {
             "chart.copied"
         } else if self.copy_failed.get() {
             "chart.copy_failed"
+        } else if self.switching() {
+            "chart.loading"
         } else if !self.copy_available() {
             if self.loading.get() {
                 "chart.loading"
@@ -343,7 +431,8 @@ impl HistoryInner {
             self.retry_attempts.set(0);
         }
         let background_retry = !range_changed && self.retry_at.borrow_mut().take().is_some();
-        let live = self.range.get().auto_refresh();
+        let range = self.range.get();
+        let live = range.auto_refresh();
         let query = self.visible_query(now_ms());
         *self.query.borrow_mut() = Some(query);
         let seq = self.load_seq.get().wrapping_add(1);
@@ -366,40 +455,9 @@ impl HistoryInner {
             }
             inner.loading.set(false);
             match loaded {
-                Ok(buckets) => {
-                    let fresh = !inner.has_chart();
-                    let empty = buckets.is_empty();
-                    *inner.buckets.borrow_mut() = buckets;
-                    if fresh {
-                        inner.reset_axis_clock();
-                    }
-                    if live {
-                        inner.set_live_window(query, now_ms());
-                    } else {
-                        inner.set_static_window(query);
-                    }
-                    inner.error.set(false);
-                    inner.data_error_logged.set(false);
-                    inner.bump_chart();
-                    if !inner.first_data_logged.get() {
-                        inner.first_data_logged.set(true);
-                        let count = inner.points().len();
-                        log_event(
-                            "INFO",
-                            &format!(
-                                "history: first data loaded at {}ms ({count} points)",
-                                crate::elapsed_ms()
-                            ),
-                        );
-                    }
-                    if empty && !live {
-                        inner.arm_static_retry();
-                    } else {
-                        *inner.retry_at.borrow_mut() = None;
-                        inner.retry_attempts.set(0);
-                    }
-                }
+                Ok(buckets) => inner.apply_loaded(range, live, query, buckets, now_ms()),
                 Err(e) => {
+                    inner.pending.borrow_mut().take();
                     inner.error.set(true);
                     inner.log_data_error(format!("history: query failed: {e}"));
                     if !live {
@@ -409,6 +467,240 @@ impl HistoryInner {
             }
             inner.bump();
         });
+    }
+
+    fn apply_loaded(
+        self: &Rc<Self>,
+        range: TimeRange,
+        live: bool,
+        query: VisibleQuery,
+        buckets: Vec<Bucket>,
+        now_ms: i64,
+    ) {
+        let old = self.current_snapshot();
+        self.pending.borrow_mut().take();
+        let late_transition = self.transition.borrow().is_some();
+        if late_transition {
+            self.finish_transition_inner();
+        }
+        let switched = late_transition
+            || old
+                .as_ref()
+                .is_none_or(|snapshot| snapshot.window.range != range);
+        if switched {
+            self.reset_axis_clock();
+            self.live_clock.set(LiveClock::new());
+        }
+        if live {
+            if let Some(last) = buckets.last() {
+                let mut clock = self.live_clock.get();
+                clock.accept(
+                    last.ts.saturating_mul(1000),
+                    range.bucket_secs(),
+                    now_ms,
+                    Instant::now(),
+                );
+                self.live_clock.set(clock);
+            }
+        }
+        let empty = buckets.is_empty();
+        *self.buckets.borrow_mut() = buckets;
+        if live {
+            self.set_live_window(range, query, now_ms);
+        } else {
+            self.set_static_window(range, query);
+        }
+        self.error.set(false);
+        self.data_error_logged.set(false);
+        if !self.first_data_logged.get() {
+            self.first_data_logged.set(true);
+            let count = self.points().len();
+            log_event(
+                "INFO",
+                &format!(
+                    "history: first data loaded at {}ms ({count} points)",
+                    crate::elapsed_ms()
+                ),
+            );
+        }
+        if empty && !live {
+            self.arm_static_retry();
+        } else {
+            *self.retry_at.borrow_mut() = None;
+            self.retry_attempts.set(0);
+        }
+        let zoom_from = old.filter(|snapshot| {
+            !late_transition && !snapshot.buckets.is_empty() && snapshot.window.range != range
+        });
+        if let Some(outgoing) = zoom_from.filter(|_| !reduce_motion()) {
+            let to = self.chart_domain();
+            self.start_transition(outgoing, to);
+        }
+        self.bump_chart();
+    }
+
+    fn select_range(self: &Rc<Self>, range: TimeRange) {
+        if self.range.get_untracked() == range && !self.switching() {
+            return;
+        }
+        self.cancel_transition_for_switch();
+        self.pending.borrow_mut().take();
+        self.range.set(range);
+        self.live_clock.set(LiveClock::new());
+        *self.query.borrow_mut() = None;
+        self.error.set(false);
+        self.data_error_logged.set(false);
+        *self.retry_at.borrow_mut() = None;
+        self.retry_attempts.set(0);
+        if self.has_chart() {
+            let id = self.switch_seq.get().wrapping_add(1);
+            self.switch_seq.set(id);
+            *self.pending.borrow_mut() = Some(PendingSwitch { id, target: range });
+            let inner = Rc::clone(self);
+            spawn(async move {
+                timer(Duration::from_millis(RANGE_HOLD_MS)).await;
+                inner.release_pending(id);
+            });
+        }
+        self.bump();
+        self.load_data();
+    }
+
+    fn release_pending(self: &Rc<Self>, id: u64) {
+        let target = match self.pending.borrow().as_ref() {
+            Some(pending) if pending.id == id => pending.target,
+            _ => return,
+        };
+        self.pending.borrow_mut().take();
+        if self.transition.borrow().is_some() {
+            return;
+        }
+        let Some(old) = self
+            .current_snapshot()
+            .filter(|snapshot| !snapshot.buckets.is_empty())
+        else {
+            return;
+        };
+        let now = now_ms();
+        let query = self.visible_query(now);
+        let window = if target.auto_refresh() {
+            let domain = self.live_domain_now(target, now);
+            ChartWindow {
+                range: target,
+                fetch: query,
+                label: live_label(target, domain),
+                domain,
+            }
+        } else {
+            ChartWindow {
+                range: target,
+                fetch: query,
+                label: query,
+                domain: [query.from as f64, query.to as f64],
+            }
+        };
+        self.buckets.borrow_mut().clear();
+        *self.window.borrow_mut() = Some(window);
+        self.loading.set(true);
+        self.reset_axis_clock();
+        if !reduce_motion() {
+            let to = window.domain;
+            self.start_transition(old, to);
+        }
+        self.bump();
+        self.bump_chart();
+    }
+
+    fn start_transition(self: &Rc<Self>, outgoing: ChartSnapshot, to: [f64; 2]) {
+        let from = outgoing.window.domain;
+        let duration_ms = range_transition_ms(from, to);
+        let id = self.switch_seq.get().wrapping_add(1);
+        self.switch_seq.set(id);
+        *self.transition.borrow_mut() = Some(RangeTransition {
+            id,
+            outgoing: Rc::new(outgoing),
+            from,
+            to,
+            duration_ms,
+        });
+        self.zoom_armed.set(false);
+        self.zoom_progress.set(0.0);
+        self.transition_rev
+            .set(self.transition_rev.get_untracked().wrapping_add(1));
+        let end = self.zoom_progress.timing_with(
+            1.0,
+            Timing::new(duration_ms, Easing::Linear).frame_rate(CHART_FPS),
+        );
+        let inner = Rc::clone(self);
+        spawn(async move {
+            if end.await {
+                inner.finish_transition(id);
+            }
+        });
+        let inner = Rc::clone(self);
+        spawn(async move {
+            let _ = next_frame().await;
+            inner.arm_transition(id);
+        });
+    }
+
+    fn arm_transition(&self, id: u64) {
+        if self
+            .transition
+            .borrow()
+            .as_ref()
+            .is_some_and(|transition| transition.id == id)
+        {
+            self.zoom_armed.set(true);
+        }
+    }
+
+    fn finish_transition(self: &Rc<Self>, id: u64) {
+        if !self
+            .transition
+            .borrow()
+            .as_ref()
+            .is_some_and(|transition| transition.id == id)
+        {
+            return;
+        }
+        self.finish_transition_inner();
+        self.bump();
+    }
+
+    fn finish_transition_inner(&self) {
+        self.transition.borrow_mut().take();
+        self.zoom_armed.set(false);
+        self.zoom_progress.set(1.0);
+        self.reset_axis_clock();
+        if let Some(window) = *self.window.borrow() {
+            self.sync_axis_clock(window.domain);
+        }
+        self.transition_rev
+            .set(self.transition_rev.get_untracked().wrapping_add(1));
+        self.bump_chart();
+    }
+
+    fn cancel_transition_for_switch(&self) {
+        let transition = {
+            let Some(transition) = self.transition.borrow_mut().take() else {
+                return;
+            };
+            transition
+        };
+        if self.buckets.borrow().is_empty() && !transition.outgoing.buckets.is_empty() {
+            *self.buckets.borrow_mut() = transition.outgoing.buckets.clone();
+            *self.window.borrow_mut() = Some(transition.outgoing.window);
+        }
+        self.zoom_armed.set(false);
+        self.zoom_progress.set(1.0);
+        self.reset_axis_clock();
+        if let Some(window) = *self.window.borrow() {
+            self.sync_axis_clock(window.domain);
+        }
+        self.transition_rev
+            .set(self.transition_rev.get_untracked().wrapping_add(1));
+        self.bump_chart();
     }
 
     fn copy_from_shortcut(self: &Rc<Self>) {
@@ -497,7 +789,120 @@ fn axis_label_style() -> impl Fn() -> AxisLabelStyle + 'static {
     }
 }
 
-fn chart_motion() -> PlotMotion {
+fn snapshot_points(snapshot: &ChartSnapshot) -> Vec<ChartPoint> {
+    points(snapshot.window.fetch, &snapshot.buckets)
+}
+
+fn snapshot_display_points(snapshot: &ChartSnapshot) -> Vec<ChartPoint> {
+    let (from, to) = (snapshot.window.domain[0], snapshot.window.domain[1]);
+    let mut started = false;
+    snapshot_points(snapshot)
+        .into_iter()
+        .filter(|point| {
+            started |= point.has_data;
+            started && point.ts as f64 >= from && point.ts as f64 <= to
+        })
+        .collect()
+}
+
+fn snapshot_axis_labels(snapshot: &ChartSnapshot) -> Vec<(f32, String)> {
+    axis_labels(
+        snapshot.window.range,
+        snapshot.window.label,
+        &snapshot.buckets,
+        X_TICK_COUNT,
+    )
+}
+
+fn rows_from_points(pts: &[ChartPoint]) -> Rows {
+    let n = pts.len();
+    let xs: Vec<f64> = pts.iter().map(|p| p.ts as f64).collect();
+    let cpus: Vec<f64> = pts.iter().map(|p| p.cpu).collect();
+    let mems: Vec<f64> = pts.iter().map(|p| p.mem).collect();
+    Rows::from_columns(
+        n,
+        [("x".into(), xs), ("cpu".into(), cpus), ("mem".into(), mems)],
+    )
+}
+
+fn y_tick_values() -> Vec<f64> {
+    (0..Y_TICK_COUNT)
+        .map(|k| Y_AXIS_MAX - (Y_AXIS_MAX - Y_AXIS_MIN) * k as f64 / (Y_TICK_COUNT - 1) as f64)
+        .collect()
+}
+
+fn run_hover_class(
+    run_start: f64,
+    run_end: f64,
+    hover_ts: Signal<Option<i64>>,
+) -> impl Fn() -> Option<SharedString> + Copy {
+    move || {
+        let inside = hover_ts.get().is_some_and(|ts| {
+            let ts = ts as f64;
+            ts >= run_start && ts <= run_end
+        });
+        Some(SharedString::from(if inside {
+            "w-2.5 h-2.5 rounded-full border-2 border-popover"
+        } else {
+            "hidden"
+        }))
+    }
+}
+
+fn line_elements(
+    pts: &[ChartPoint],
+    domain: [f64; 2],
+    hover_ts: Option<Signal<Option<i64>>>,
+) -> Vec<AnyElement> {
+    let mut elements = Vec::new();
+    for run in smoothed_runs(pts, domain[0], domain[1]) {
+        let len = run.len();
+        let run_x: Vec<f64> = run.iter().map(|point| point.ts).collect();
+        let run_cpu: Vec<f64> = run.iter().map(|point| point.cpu).collect();
+        let run_mem: Vec<f64> = run.iter().map(|point| point.mem).collect();
+        let (run_start, run_end) = (run_x[0], run_x[len - 1]);
+        let cpu_rows =
+            Rows::from_columns(len, [("x".into(), run_x.clone()), ("cpu".into(), run_cpu)]);
+        let mem_rows = Rows::from_columns(len, [("x".into(), run_x), ("mem".into(), run_mem)]);
+        let mut cpu = line()
+            .data(cpu_rows)
+            .x(RowAccessor::key("x"))
+            .y(RowAccessor::key("cpu"))
+            .curve(|| Curve::Linear)
+            .stroke_color(theme::cpu_color)
+            .stroke_width(px(1.0));
+        let mut mem = line()
+            .data(mem_rows)
+            .x(RowAccessor::key("x"))
+            .y(RowAccessor::key("mem"))
+            .curve(|| Curve::Linear)
+            .stroke_color(theme::mem_color)
+            .stroke_width(px(1.0));
+        if let Some(hover_ts) = hover_ts {
+            cpu = cpu
+                .hover_dot_class(run_hover_class(run_start, run_end, hover_ts))
+                .hover_dot_style(hover_dot_style(theme::cpu_color));
+            mem = mem
+                .hover_dot_class(run_hover_class(run_start, run_end, hover_ts))
+                .hover_dot_style(hover_dot_style(theme::mem_color));
+        }
+        elements.push(cpu.into_element());
+        elements.push(mem.into_element());
+    }
+    elements
+}
+
+fn plot_motion(inner: &HistoryInner) -> PlotMotion {
+    let _ = inner.transition_rev.get();
+    let duration = inner
+        .transition
+        .borrow()
+        .as_ref()
+        .map(|transition| transition.duration_ms);
+    let update = match duration {
+        Some(duration_ms) => Timing::new(duration_ms, Easing::EaseInOut).frame_rate(CHART_FPS),
+        None => Timing::new(UPDATE_DURATION_MS, Easing::Linear).frame_rate(CHART_FPS),
+    };
     PlotMotion {
         pointer: Some(Spring {
             stiffness: 420.0,
@@ -507,10 +912,8 @@ fn chart_motion() -> PlotMotion {
         }),
         enter: Some(Timing::new(110.0, Easing::EaseOut)),
         exit: Some(Timing::new(90.0, Easing::EaseIn)),
-        appear: Some(Timing::new(320.0, Easing::Bezier(0.16, 1.0, 0.3, 1.0))),
-        // Each slide tick retargets the domain; a linear move a little longer than the tick keeps
-        // the curves gliding between ticks instead of easing to a stop.
-        update: Some(Timing::new(UPDATE_DURATION_MS, Easing::Linear)),
+        appear: Some(Timing::new(320.0, Easing::Bezier(0.16, 1.0, 0.3, 1.0)).frame_rate(CHART_FPS)),
+        update: Some(update),
     }
 }
 
@@ -625,6 +1028,183 @@ fn x_axis_view(inner: Rc<HistoryInner>) -> impl IntoElement {
         .child(canvas)
 }
 
+fn zoom_axis_canvas(
+    inner: &Rc<HistoryInner>,
+    ticks: Vec<AxisTick>,
+    layer_domain: [f64; 2],
+    from: [f64; 2],
+    to: [f64; 2],
+    css: &str,
+    plot_width: f32,
+) -> impl IntoElement {
+    let span_from = from[1] - from[0];
+    let span_to = to[1] - to[0];
+    let layer_span = (layer_domain[1] - layer_domain[0]) as f32;
+    let layer_from = (layer_domain[0] - from[0]) as f32;
+    let shown_from = inner.zoom_ease.mul((to[0] - from[0]) as f32);
+    let shown_span = inner
+        .zoom_ease
+        .mul((span_to - span_from) as f32)
+        .add(span_from as f32);
+    let scale = inner.anim_zero.add(layer_span).div(&shown_span);
+    let offset = inner
+        .anim_zero
+        .add(layer_from)
+        .sub(&shown_from)
+        .mul(plot_width)
+        .div(&shown_span);
+    let x_nodes: Vec<AnimatedNode> = ticks
+        .iter()
+        .map(|tick| scale.mul(tick.anchor).add(&offset))
+        .collect();
+    let tick_nodes: Vec<AnimatedNode> = ticks
+        .iter()
+        .map(|tick| scale.mul(tick.anchor).add(&offset).sub(0.5_f32))
+        .collect();
+    let left_edge = offset;
+    let right_edge = scale.mul(plot_width).add(&offset);
+    let css = css.to_owned();
+    let canvas = canvas(move || {
+        let tick_color = color(nsh_base::theme().foreground.opacity(0.3));
+        let mut painter = Painter::new()
+            .fill_style(tick_color)
+            .font(&css)
+            .text_baseline(CanvasTextBaseline::Top);
+        for x in tick_nodes.iter() {
+            painter = painter.fill_rect(x, px(0.0), px(1.0), px(4.0));
+        }
+        painter = painter
+            .fill_style_from_view(SvgPaint::CurrentColor)
+            .font(&css)
+            .text_baseline(CanvasTextBaseline::Top);
+        for (tick, x) in ticks.iter().zip(x_nodes.iter()) {
+            let half = tick.width * 0.5;
+            let (align, x) = if tick.anchor - half < 0.0 {
+                (CanvasTextAlign::Left, left_edge)
+            } else if tick.anchor + half > plot_width {
+                (CanvasTextAlign::Right, right_edge)
+            } else {
+                (CanvasTextAlign::Center, *x)
+            };
+            painter = painter
+                .text_align(align)
+                .fill_text(&tick.text, &x, px(AXIS_LABEL_TOP));
+        }
+        painter
+    })
+    .absolute()
+    .left(px(0.0))
+    .top(px(0.0))
+    .w(px(plot_width + 2.0))
+    .h(px(AXIS_HEIGHT))
+    .text_color(dim)
+    .pointer_events(PointerEvents::None);
+    canvas
+}
+
+fn transition_axes(
+    inner: Rc<HistoryInner>,
+    outgoing: Rc<ChartSnapshot>,
+    from: [f64; 2],
+    to: [f64; 2],
+) -> impl IntoElement {
+    let plot_width = inner.plot_width;
+    let css = format!("{AXIS_LABEL_SIZE}px {}", theme::font_family_css());
+    let old_domain = outgoing.window.domain;
+    let old_labels = snapshot_axis_labels(&outgoing);
+    let old_label_domain = (
+        outgoing.window.label.from as f64,
+        outgoing.window.label.to as f64,
+    );
+    let old_ticks = chart_ticks(
+        &old_labels,
+        old_label_domain,
+        (old_domain[0], old_domain[1]),
+        plot_width,
+    );
+    let new_domain = inner.chart_domain();
+    let new_labels = inner.axis_labels();
+    let new_label_domain = inner.label_domain();
+    let new_ticks = chart_ticks(
+        &new_labels,
+        new_label_domain,
+        (new_domain[0], new_domain[1]),
+        plot_width,
+    );
+    let old_canvas = zoom_axis_canvas(&inner, old_ticks, old_domain, from, to, &css, plot_width);
+    let new_canvas = zoom_axis_canvas(&inner, new_ticks, new_domain, from, to, &css, plot_width);
+    view()
+        .w(px(plot_width))
+        .h(px(AXIS_HEIGHT))
+        .relative()
+        .overflow_hidden()
+        .flex_none()
+        .text_color(dim)
+        .child(
+            view()
+                .absolute()
+                .left(px(0.0))
+                .top(px(0.0))
+                .w(px(plot_width + 2.0))
+                .h(px(AXIS_HEIGHT))
+                .pointer_events(PointerEvents::None)
+                .bind_opacity(&inner.old_alpha)
+                .child(old_canvas),
+        )
+        .child(
+            view()
+                .absolute()
+                .left(px(0.0))
+                .top(px(0.0))
+                .w(px(plot_width + 2.0))
+                .h(px(AXIS_HEIGHT))
+                .pointer_events(PointerEvents::None)
+                .bind_opacity(&inner.new_alpha)
+                .child(new_canvas),
+        )
+}
+
+fn axis_content(inner: Rc<HistoryInner>) -> AnyElement {
+    let _ = inner.transition_rev.get();
+    let transition = {
+        let borrow = inner.transition.borrow();
+        borrow.as_ref().map(|transition| {
+            (
+                Rc::clone(&transition.outgoing),
+                transition.from,
+                transition.to,
+            )
+        })
+    };
+    if let Some((outgoing, from, to)) = transition {
+        transition_axes(inner, outgoing, from, to).into_element()
+    } else {
+        x_axis_view(inner).into_element()
+    }
+}
+
+fn pinned_rule(pointer_x: Signal<Option<f32>>, plot_width: f32) -> impl IntoElement {
+    view()
+        .absolute()
+        .top(px(0.0))
+        .bottom(px(0.0))
+        .w(px(1.0))
+        .left(move || {
+            px(pointer_x
+                .get()
+                .map_or(0.0, |x| x.clamp(0.0, (plot_width - 1.0).max(0.0))))
+        })
+        .opacity(move || {
+            if pointer_x.get().is_some() {
+                1.0_f32
+            } else {
+                0.0_f32
+            }
+        })
+        .bg(move || nsh_base::theme().foreground.opacity(0.3))
+        .pointer_events(PointerEvents::None)
+}
+
 fn legend_entry(
     inner: &Rc<HistoryInner>,
     name_key: &'static str,
@@ -688,7 +1268,8 @@ fn history_legend(inner: &Rc<HistoryInner>) -> impl IntoElement {
         .child(when(
             move || {
                 let _ = note_cond.rev.get();
-                !note_cond.range.get().auto_refresh() && !note_cond.buckets.borrow().is_empty()
+                !note_cond.displayed_range().auto_refresh()
+                    && !note_cond.buckets.borrow().is_empty()
             },
             move || {
                 let text_inner = Rc::clone(&note_then);
@@ -796,10 +1377,7 @@ fn chart_plot(
     hover_ts: Signal<Option<i64>>,
 ) -> impl IntoElement {
     let lang = inner.lang;
-    let range = inner.range;
-    let y_ticks: Vec<f64> = (0..Y_TICK_COUNT)
-        .map(|k| Y_AXIS_MAX - (Y_AXIS_MAX - Y_AXIS_MIN) * k as f64 / (Y_TICK_COUNT - 1) as f64)
-        .collect();
+    let y_ticks = y_tick_values();
 
     let data_inner = Rc::clone(&inner);
     let plot_data = move || -> Rows {
@@ -829,53 +1407,7 @@ fn chart_plot(
         let _ = lines_inner.chart_rev.get();
         let domain = lines_inner.chart_domain();
         let pts = lines_inner.points();
-        let mut elements = Vec::new();
-        for run in smoothed_runs(&pts, domain[0], domain[1]) {
-            let len = run.len();
-            let run_x: Vec<f64> = run.iter().map(|point| point.ts).collect();
-            let run_cpu: Vec<f64> = run.iter().map(|point| point.cpu).collect();
-            let run_mem: Vec<f64> = run.iter().map(|point| point.mem).collect();
-            let (run_start, run_end) = (run_x[0], run_x[len - 1]);
-            let hover_dot_class = move || -> Option<SharedString> {
-                let inside = hover_ts.get().is_some_and(|ts| {
-                    let ts = ts as f64;
-                    ts >= run_start && ts <= run_end
-                });
-                Some(SharedString::from(if inside {
-                    "w-2.5 h-2.5 rounded-full border-2 border-popover"
-                } else {
-                    "hidden"
-                }))
-            };
-            let cpu_rows =
-                Rows::from_columns(len, [("x".into(), run_x.clone()), ("cpu".into(), run_cpu)]);
-            let mem_rows = Rows::from_columns(len, [("x".into(), run_x), ("mem".into(), run_mem)]);
-            elements.push(
-                line()
-                    .data(cpu_rows)
-                    .x(RowAccessor::key("x"))
-                    .y(RowAccessor::key("cpu"))
-                    .curve(|| Curve::Linear)
-                    .stroke_color(theme::cpu_color)
-                    .stroke_width(px(1.0))
-                    .hover_dot_class(hover_dot_class)
-                    .hover_dot_style(hover_dot_style(theme::cpu_color))
-                    .into_element(),
-            );
-            elements.push(
-                line()
-                    .data(mem_rows)
-                    .x(RowAccessor::key("x"))
-                    .y(RowAccessor::key("mem"))
-                    .curve(|| Curve::Linear)
-                    .stroke_color(theme::mem_color)
-                    .stroke_width(px(1.0))
-                    .hover_dot_class(hover_dot_class)
-                    .hover_dot_style(hover_dot_style(theme::mem_color))
-                    .into_element(),
-            );
-        }
-        elements
+        line_elements(&pts, domain, Some(hover_ts))
     });
 
     let first_tooltip_inner = Rc::clone(&inner);
@@ -937,7 +1469,7 @@ fn chart_plot(
     let chart_description = move || -> String {
         let _ = description_inner.rev.get();
         let lang = description_inner.lang.get();
-        let range = description_inner.range.get();
+        let range = description_inner.displayed_range();
         let range_label = range.label(lang);
         let latest = description_inner.buckets.borrow().last().copied();
         match latest {
@@ -956,7 +1488,9 @@ fn chart_plot(
     };
 
     let hover_index_inner = Rc::clone(&inner);
-    plot()
+    let interactive_inner = Rc::clone(&inner);
+    let motion_inner = Rc::clone(&inner);
+    let plot = plot()
         .data(plot_data)
         .x(RowAccessor::key("x"))
         .x_scale(x_scale)
@@ -964,8 +1498,12 @@ fn chart_plot(
             domain: Some([Y_AXIS_MIN, Y_AXIS_MAX]),
             reverse: false,
         }))
-        .motion(chart_motion())
-        .appear_generation(Some(AppearKey::Number(range.get().seconds() as f64)))
+        .motion(move || Some(plot_motion(&motion_inner)))
+        .interactive(move || {
+            let _ = interactive_inner.rev.get();
+            !interactive_inner.switching()
+        })
+        .appear_generation(Some(AppearKey::Number(1.0)))
         .accessibility_label(move || {
             SharedString::from(t(lang.get(), "chart.a11y.chart").to_string())
         })
@@ -990,7 +1528,6 @@ fn chart_plot(
         .tooltip_placement(TooltipPlacement::Pointer)
         .tooltip_offset(px(12.0))
         .tooltip_content(hover_tooltip)
-        .cross_line_class("w-px h-full bg-foreground/30")
         .text_size(px(theme::CAPTION_SIZE))
         .text_color(dim)
         .flex_1()
@@ -1011,13 +1548,98 @@ fn chart_plot(
                 .label_class("pr-1.5")
                 .label_style(axis_label_style())
                 .tick_class("w-1 h-px bg-foreground/30"),
+        );
+    view()
+        .flex_1()
+        .w_full()
+        .flex()
+        .flex_col()
+        .bind_opacity(&inner.new_alpha)
+        .child(plot)
+}
+
+fn outgoing_plot(inner: Rc<HistoryInner>, snapshot: Rc<ChartSnapshot>) -> AnyElement {
+    let y_ticks = y_tick_values();
+    let data_snapshot = Rc::clone(&snapshot);
+    let plot_data = move || -> Rows {
+        let pts = snapshot_display_points(&data_snapshot);
+        rows_from_points(&pts)
+    };
+    let from = snapshot.window.domain;
+    let scale_inner = Rc::clone(&inner);
+    let x_scale = move || {
+        let armed = scale_inner.zoom_armed.get();
+        let domain = if armed {
+            scale_inner
+                .transition
+                .borrow()
+                .as_ref()
+                .map_or(from, |transition| transition.to)
+        } else {
+            from
+        };
+        Some(Scale::Linear {
+            domain: Some(domain),
+            reverse: false,
+        })
+    };
+    let lines_snapshot = Rc::clone(&snapshot);
+    let lines = dynamic(move || -> Vec<AnyElement> {
+        let pts = snapshot_points(&lines_snapshot);
+        line_elements(&pts, lines_snapshot.window.domain, None)
+    });
+    let motion_inner = Rc::clone(&inner);
+    let label_inner = Rc::clone(&inner);
+    let plot = plot()
+        .data(plot_data)
+        .x(RowAccessor::key("x"))
+        .x_scale(x_scale)
+        .y_scale(Some(Scale::Linear {
+            domain: Some([Y_AXIS_MIN, Y_AXIS_MAX]),
+            reverse: false,
+        }))
+        .motion(move || Some(plot_motion(&motion_inner)))
+        .appear_generation(Option::<AppearKey>::None)
+        .interactive(false)
+        .accessibility_label(move || {
+            SharedString::from(t(label_inner.lang.get(), "chart.a11y.chart").to_string())
+        })
+        .text_size(px(theme::CAPTION_SIZE))
+        .text_color(dim)
+        .flex_1()
+        .w_full()
+        .child(
+            grid()
+                .y(y_ticks.clone())
+                .stroke_color(move || color(nsh_base::theme().foreground.opacity(0.12))),
         )
+        .child(lines)
+        .child(
+            plot_axis()
+                .placement(AxisPlacement::Left)
+                .tick_values(y_ticks)
+                .format(TickFormat::from_fn(|v: f64, _| {
+                    SharedString::from(format!("{v:.0}"))
+                }))
+                .label_class("pr-1.5")
+                .label_style(axis_label_style())
+                .tick_class("w-1 h-px bg-foreground/30"),
+        );
+    view()
+        .absolute()
+        .inset_0()
+        .flex()
+        .flex_col()
+        .bind_opacity(&inner.old_alpha)
+        .child(plot)
+        .into_element()
 }
 
 fn history_body(
     inner: Rc<HistoryInner>,
     hover: Signal<Option<u32>>,
     hover_ts: Signal<Option<i64>>,
+    pointer_x: Signal<Option<f32>>,
 ) -> impl IntoElement {
     let chart_cond = Rc::clone(&inner);
     let chart_then = Rc::clone(&inner);
@@ -1026,11 +1648,34 @@ fn history_body(
             let _ = chart_cond.rev.get();
             chart_cond.has_chart()
         },
-        move || chart_plot(Rc::clone(&chart_then), hover, hover_ts),
+        move || {
+            let overlay_inner = Rc::clone(&chart_then);
+            let overlay = dynamic(move || -> Option<AnyElement> {
+                let _ = overlay_inner.transition_rev.get();
+                let outgoing = overlay_inner
+                    .transition
+                    .borrow()
+                    .as_ref()
+                    .map(|transition| Rc::clone(&transition.outgoing));
+                outgoing.map(|snapshot| outgoing_plot(Rc::clone(&overlay_inner), snapshot))
+            });
+            view()
+                .flex_1()
+                .w_full()
+                .relative()
+                .flex_col()
+                .child(overlay)
+                .child(chart_plot(Rc::clone(&chart_then), hover, hover_ts))
+        },
     );
     let status_inner = Rc::clone(&inner);
     let status = dynamic(move || chart_status_view(&status_inner));
     let axis_inner = Rc::clone(&inner);
+    let axis = dynamic(move || axis_content(Rc::clone(&axis_inner)));
+    let plot_width = inner.plot_width;
+    let move_inner = Rc::clone(&inner);
+    let move_pointer = pointer_x;
+    let leave_pointer = pointer_x;
     view()
         .flex_1()
         .w_full()
@@ -1046,12 +1691,31 @@ fn history_body(
                     view()
                         .flex_1()
                         .w_full()
-                        .relative()
                         .flex_col()
                         .pl(px(PLOT_LEFT_INSET))
                         .pr(px(PLOT_RIGHT_INSET))
-                        .child(chart)
-                        .child(status),
+                        .child(
+                            view()
+                                .flex_1()
+                                .w_full()
+                                .relative()
+                                .flex_col()
+                                .on_mouse_move(move |event: &MouseEvent| {
+                                    if move_inner.switching() {
+                                        move_pointer.set(None);
+                                        return;
+                                    }
+                                    let x = event.position.x.0;
+                                    move_pointer.set(
+                                        (x.is_finite() && (0.0..=plot_width).contains(&x))
+                                            .then_some(x),
+                                    );
+                                })
+                                .on_mouse_leave(move |_: &MouseEvent| leave_pointer.set(None))
+                                .child(chart)
+                                .child(pinned_rule(pointer_x, plot_width))
+                                .child(status),
+                        ),
                 )
                 .child(
                     view()
@@ -1059,7 +1723,7 @@ fn history_body(
                         .h(px(AXIS_HEIGHT))
                         .pl(px(PLOT_LEFT_INSET))
                         .pr(px(PLOT_RIGHT_INSET))
-                        .child(x_axis_view(axis_inner)),
+                        .child(axis),
                 ),
         )
 }
@@ -1069,6 +1733,25 @@ pub(crate) fn history_view(lang: Signal<Language>, popup_width: f32) -> impl Int
     let axis_layout = animated_value(0.0);
     let axis_rate = animated_value(0.0);
     let axis_offset = axis_layout.sub(&axis_shown).mul(&axis_rate);
+    let zoom_progress = animated_value(1.0);
+    let anim_zero = animated_value(0.0);
+    let mut fade_t = Vec::with_capacity(17);
+    let mut fade_a = Vec::with_capacity(17);
+    for i in 0..=16 {
+        let t = i as f32 / 16.0;
+        fade_t.push(t);
+        fade_a.push(range_fade_in(t));
+    }
+    let new_alpha = zoom_progress.interpolate(&fade_t, &fade_a);
+    let old_alpha = new_alpha.mul(-1.0).add(1.0);
+    let zoom_ease = zoom_progress.interpolate_with(
+        &[0.0, 1.0],
+        AnimationOutput::Numbers(vec![0.0, 1.0]),
+        Interpolation {
+            easing: Easing::EaseInOut,
+            ..Interpolation::default()
+        },
+    );
     let inner = Rc::new(HistoryInner {
         lang,
         range: signal(TimeRange::Min5),
@@ -1077,6 +1760,10 @@ pub(crate) fn history_view(lang: Signal<Language>, popup_width: f32) -> impl Int
         error: Cell::new(false),
         query: RefCell::new(None),
         window: RefCell::new(None),
+        live_clock: Cell::new(LiveClock::new()),
+        pending: RefCell::new(None),
+        transition: RefCell::new(None),
+        switch_seq: Cell::new(0),
         load_seq: Cell::new(0),
         retry_at: RefCell::new(None),
         retry_attempts: Cell::new(0),
@@ -1090,6 +1777,13 @@ pub(crate) fn history_view(lang: Signal<Language>, popup_width: f32) -> impl Int
         axis_rate,
         axis_offset,
         axis_epoch: Cell::new(None),
+        zoom_progress,
+        zoom_ease,
+        new_alpha,
+        old_alpha,
+        anim_zero,
+        transition_rev: signal(0u64),
+        zoom_armed: signal(false),
         rev: signal(0u64),
         chart_rev: signal(0u64),
         copied: signal(false),
@@ -1098,6 +1792,7 @@ pub(crate) fn history_view(lang: Signal<Language>, popup_width: f32) -> impl Int
     });
     let hover = signal(Option::<u32>::None);
     let hover_ts = signal(Option::<i64>::None);
+    let pointer_x = signal(Option::<f32>::None);
 
     let loop_inner = Rc::clone(&inner);
     spawn(async move {
@@ -1119,7 +1814,7 @@ pub(crate) fn history_view(lang: Signal<Language>, popup_width: f32) -> impl Int
                     .borrow()
                     .is_some_and(|at| Instant::now() >= at);
             if live {
-                if last_reload.elapsed() >= DATA_RELOAD_INTERVAL {
+                if last_reload.elapsed() >= DATA_RELOAD_INTERVAL && !loop_inner.switching() {
                     last_reload = Instant::now();
                     loop_inner.load_data();
                 }
@@ -1166,19 +1861,10 @@ pub(crate) fn history_view(lang: Signal<Language>, popup_width: f32) -> impl Int
             move || r.label(lang_sig.get()).to_string(),
             range_width,
             move || {
-                press_inner.range.set(r);
-                press_inner.buckets.borrow_mut().clear();
-                *press_inner.query.borrow_mut() = None;
-                *press_inner.window.borrow_mut() = None;
-                press_inner.reset_axis_clock();
-                press_inner.error.set(false);
-                press_inner.data_error_logged.set(false);
-                *press_inner.retry_at.borrow_mut() = None;
-                press_inner.retry_attempts.set(0);
-                press_inner.bump_chart();
+                press_inner.select_range(r);
                 hover.set(None);
                 hover_ts.set(None);
-                press_inner.load_data();
+                pointer_x.set(None);
             },
         ));
     }
@@ -1309,7 +1995,7 @@ pub(crate) fn history_view(lang: Signal<Language>, popup_width: f32) -> impl Int
                 .child(copy_button),
         );
 
-    let body = history_body(Rc::clone(&inner), hover, hover_ts);
+    let body = history_body(Rc::clone(&inner), hover, hover_ts, pointer_x);
 
     let mut popup_backdrop = MacOsBackdrop::default();
     popup_backdrop.blending = MacOsBackdropBlending::BehindWindow;
