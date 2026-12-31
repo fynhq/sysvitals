@@ -2,14 +2,17 @@ name: CI
 
 on:
   push:
-    # Only the two integration branches run on push; a same-repo pull request
-    # already triggers the `pull_request` event, so listing every branch would
-    # run the quality and platform legs twice per change. Packaging is
-    # tag-triggered: `build-*` tags build the four-arch dev packages for
-    # acceptance testing, `v*` tags run the full release pipeline. Dev tags
-    # are disposable: the newest successful `build-*` run deletes older
-    # `build-*` tags, and a published `v*` release deletes all of them.
-    branches: [main, dev]
+    # Only `dev` runs on branch push. `main` is fast-forwarded to the same SHA
+    # only after the dev required checks are green, and required checks are
+    # evaluated per commit rather than per ref, so those dev check-runs
+    # already satisfy the main ruleset; re-running the gates on the main push
+    # would repeat identical work. Pull requests still trigger through the
+    # `pull_request` event below. Packaging is tag-triggered: `build-*` tags
+    # build the four-arch dev packages for acceptance testing, `v*` tags run
+    # the full release pipeline. Dev tags are disposable: the newest
+    # successful `build-*` run deletes older `build-*` tags, and a published
+    # `v*` release deletes all of them.
+    branches: [dev]
     tags: ["v*", "build-*"]
   pull_request:
 
