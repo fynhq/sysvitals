@@ -6,12 +6,13 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use nsh_base::plot::{
     grid, line, plot, plot_axis, AppearKey, AxisLabelStyle, AxisPlacement, Curve, PlotMotion,
-    Scale, TickFormat, TooltipPlacement,
+    Scale, TickFormat,
 };
 use nsh_base::{button, tooltip};
 use nsh_core::canvas::{CanvasTextAlign, CanvasTextBaseline};
 use nsh_core::element::desktop::current_window;
 use nsh_core::element::{RowAccessor, Rows};
+use nsh_core::geometry::{Bounds, Points};
 use nsh_core::prelude::*;
 use nsh_core::{GlassEffect, SvgPaint};
 use sysvitals_core::config_watch::ConfigWatcher;
@@ -23,9 +24,10 @@ use sysvitals_support::{log_event, log_sanitize_issues, poll_config, ConfigEvent
 use crate::chart::{
     axis_labels, build_csv, fit_axis_labels, fmt_date_time, format_ts_full, live_domain,
     live_domain_ending, live_label, local_offset_at, points, query_buckets, range_fade_in,
-    range_transition_ms, smoothed_runs, trim_leading_gap, ChartPoint, LiveClock, TimeRange,
-    VisibleQuery, AXIS_LABEL_GAP, AXIS_LABEL_SIZE, CHART_FPS, DATA_RELOAD_INTERVAL, RANGE_HOLD_MS,
-    SLIDE_INTERVAL, UPDATE_DURATION_MS, X_TICK_COUNT, Y_AXIS_MAX, Y_AXIS_MIN, Y_TICK_COUNT,
+    range_transition_ms, sample_at, smoothed_runs, trim_leading_gap, ChartPoint, LiveClock,
+    TimeRange, VisibleQuery, AXIS_LABEL_GAP, AXIS_LABEL_SIZE, CHART_FPS, DATA_RELOAD_INTERVAL,
+    RANGE_HOLD_MS, SLIDE_INTERVAL, UPDATE_DURATION_MS, X_TICK_COUNT, Y_AXIS_MAX, Y_AXIS_MIN,
+    Y_TICK_COUNT,
 };
 use crate::host::is_quit_shortcut;
 use crate::icons;
@@ -40,6 +42,7 @@ const PLOT_LEFT_INSET: f32 = 32.0;
 const PLOT_RIGHT_INSET: f32 = 4.0;
 const AXIS_HEIGHT: f32 = 24.0;
 const AXIS_LABEL_TOP: f32 = 6.0;
+const HOVER_TIP_INTERVAL: Duration = Duration::from_millis(100);
 
 fn open_store_for_read(path: &std::path::Path) -> Result<Store, String> {
     let has_db = path
@@ -92,6 +95,20 @@ struct RangeTransition {
     duration_ms: f32,
 }
 
+#[derive(Clone, Copy, PartialEq)]
+struct HoverPoint {
+    x: f32,
+    cpu: Option<f64>,
+    mem: Option<f64>,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+struct HoverTip {
+    ts: i64,
+    cpu: Option<f64>,
+    mem: Option<f64>,
+}
+
 struct HistoryInner {
     lang: Signal<Language>,
     range: Signal<TimeRange>,
@@ -123,6 +140,14 @@ struct HistoryInner {
     anim_zero: AnimatedValue,
     transition_rev: Signal<u64>,
     zoom_armed: Signal<bool>,
+    pointer_x: Signal<Option<f32>>,
+    pointer_y: Signal<Option<f32>>,
+    hover_point: Signal<Option<HoverPoint>>,
+    hover_tip: Signal<Option<HoverTip>>,
+    keyboard_ts: Signal<Option<i64>>,
+    hover_loop: Cell<bool>,
+    plot_height: Cell<f32>,
+    y_inset: Cell<f32>,
     rev: Signal<u64>,
     // Bumped only when the loaded buckets or their window change, so the chart's data props stay still across unrelated UI refreshes.
     chart_rev: Signal<u64>,
@@ -543,6 +568,10 @@ impl HistoryInner {
         if self.range.get_untracked() == range && !self.switching() {
             return;
         }
+        self.pointer_x.set(None);
+        self.pointer_y.set(None);
+        self.keyboard_ts.set(None);
+        self.clear_hover();
         self.cancel_transition_for_switch();
         self.pending.borrow_mut().take();
         self.range.set(range);
@@ -703,6 +732,203 @@ impl HistoryInner {
         self.bump_chart();
     }
 
+    fn clear_hover(&self) {
+        self.hover_point.set(None);
+        self.hover_tip.set(None);
+    }
+
+    fn hover_inset(&self) -> f32 {
+        let known = self.y_inset.get();
+        if known > 0.0 {
+            return known;
+        }
+        let css = format!("{AXIS_LABEL_SIZE}px {}", theme::font_family_css());
+        let inset = text_metrics(&css, "100").height.0 / 2.0;
+        self.y_inset.set(inset);
+        inset
+    }
+
+    fn hover_allowed(&self) -> bool {
+        !self.switching() && self.has_chart()
+    }
+
+    fn hover_should_run(&self) -> bool {
+        self.hover_allowed()
+            && (self.pointer_x.get_untracked().is_some()
+                || self.keyboard_ts.get_untracked().is_some())
+            && self
+                .window
+                .borrow()
+                .is_some_and(|window| window.range.auto_refresh())
+    }
+
+    fn hover_values(
+        &self,
+        window: ChartWindow,
+        shown_left: f64,
+        span: f64,
+        at: f64,
+    ) -> (Option<f64>, Option<f64>) {
+        let pts = points(window.fetch, &self.buckets.borrow());
+        match sample_at(&pts, shown_left, shown_left + span, at) {
+            Some((cpu, mem)) => (Some(cpu), Some(mem)),
+            None => (None, None),
+        }
+    }
+
+    fn hover_changed(self: &Rc<Self>) {
+        if self.hover_should_run() {
+            self.ensure_hover_loop();
+        } else if self.hover_allowed()
+            && (self.pointer_x.get_untracked().is_some()
+                || self.keyboard_ts.get_untracked().is_some())
+        {
+            self.update_hover_static();
+        } else {
+            self.clear_hover();
+        }
+    }
+
+    fn update_hover_static(&self) {
+        if !self.hover_allowed() {
+            self.clear_hover();
+            return;
+        }
+        let Some(window) = *self.window.borrow() else {
+            self.clear_hover();
+            return;
+        };
+        let span = window.domain[1] - window.domain[0];
+        if !span.is_finite() || span <= 0.0 {
+            self.clear_hover();
+            return;
+        }
+        let shown_left = window.domain[0];
+        let pointer = self.pointer_x.get_untracked();
+        let keyboard = self.keyboard_ts.get_untracked();
+        let (x, at) = if let Some(px) = pointer {
+            (
+                px,
+                shown_left + (px / self.plot_width).clamp(0.0, 1.0) as f64 * span,
+            )
+        } else if let Some(ts) = keyboard {
+            let at = ts as f64;
+            let x = ((at - shown_left) / span * f64::from(self.plot_width)) as f32;
+            if !(0.0..=self.plot_width).contains(&x) {
+                self.clear_hover();
+                return;
+            }
+            (x, at)
+        } else {
+            self.clear_hover();
+            return;
+        };
+        let (cpu, mem) = self.hover_values(window, shown_left, span, at);
+        self.hover_point.set(Some(HoverPoint { x, cpu, mem }));
+        let tip = HoverTip {
+            ts: at.round() as i64,
+            cpu,
+            mem,
+        };
+        if self.hover_tip.get_untracked() != Some(tip) {
+            self.hover_tip.set(Some(tip));
+        }
+    }
+
+    fn ensure_hover_loop(self: &Rc<Self>) {
+        if self.hover_loop.get() || !self.hover_should_run() {
+            return;
+        }
+        self.hover_loop.set(true);
+        let inner = Rc::clone(self);
+        spawn(async move {
+            Rc::clone(&inner).hover_loop_task().await;
+            inner.hover_loop.set(false);
+            if inner.hover_should_run() {
+                inner.ensure_hover_loop();
+            }
+        });
+    }
+
+    async fn hover_loop_task(self: Rc<Self>) {
+        let mut last_tip: Option<(Instant, Option<f32>, Option<i64>)> = None;
+        loop {
+            if !self.hover_should_run() {
+                self.clear_hover();
+                break;
+            }
+            let _ = next_frame().await;
+            if !self.hover_should_run() {
+                self.clear_hover();
+                break;
+            }
+            let Some(window) = *self.window.borrow() else {
+                self.clear_hover();
+                break;
+            };
+            let span = window.domain[1] - window.domain[0];
+            if !span.is_finite() || span <= 0.0 {
+                self.clear_hover();
+                continue;
+            }
+            let shown_left = if window.range.auto_refresh() {
+                if let Some(epoch) = self.axis_epoch.get() {
+                    let shown = self.axis_shown.value().await;
+                    epoch + f64::from(shown)
+                } else {
+                    window.domain[0]
+                }
+            } else {
+                window.domain[0]
+            };
+            if !self.hover_should_run() {
+                self.clear_hover();
+                break;
+            }
+            let pointer = self.pointer_x.get_untracked();
+            let keyboard = self.keyboard_ts.get_untracked();
+            let (x, at) = if let Some(px) = pointer {
+                (
+                    px,
+                    shown_left + (px / self.plot_width).clamp(0.0, 1.0) as f64 * span,
+                )
+            } else if let Some(ts) = keyboard {
+                let at = ts as f64;
+                let x = ((at - shown_left) / span * f64::from(self.plot_width)) as f32;
+                if !(0.0..=self.plot_width).contains(&x) {
+                    self.clear_hover();
+                    continue;
+                }
+                (x, at)
+            } else {
+                self.clear_hover();
+                break;
+            };
+            let (cpu, mem) = self.hover_values(window, shown_left, span, at);
+            self.hover_point.set(Some(HoverPoint { x, cpu, mem }));
+            let now = Instant::now();
+            let due = match last_tip {
+                None => true,
+                Some((read_at, prev_pointer, prev_keyboard)) => {
+                    prev_pointer != pointer
+                        || prev_keyboard != keyboard
+                        || now.saturating_duration_since(read_at) >= HOVER_TIP_INTERVAL
+                }
+            };
+            if due {
+                let tip = HoverTip {
+                    ts: at.round() as i64,
+                    cpu,
+                    mem,
+                };
+                if self.hover_tip.get_untracked() != Some(tip) {
+                    self.hover_tip.set(Some(tip));
+                }
+                last_tip = Some((now, pointer, keyboard));
+            }
+        }
+    }
+
     fn copy_from_shortcut(self: &Rc<Self>) {
         if self.copy_available() {
             self.copy_csv();
@@ -774,12 +1000,6 @@ impl HistoryInner {
     }
 }
 
-fn hover_dot_style(
-    series: fn() -> Hsla,
-) -> impl FnOnce(nsh_core::element::StyleRefinement) -> nsh_core::element::StyleRefinement {
-    move |s| s.bg(series)
-}
-
 fn axis_label_style() -> impl Fn() -> AxisLabelStyle + 'static {
     move || {
         AxisLabelStyle::from(nsh_core::element::Style::default().with(
@@ -831,63 +1051,36 @@ fn y_tick_values() -> Vec<f64> {
         .collect()
 }
 
-fn run_hover_class(
-    run_start: f64,
-    run_end: f64,
-    hover_ts: Signal<Option<i64>>,
-) -> impl Fn() -> Option<SharedString> + Copy {
-    move || {
-        let inside = hover_ts.get().is_some_and(|ts| {
-            let ts = ts as f64;
-            ts >= run_start && ts <= run_end
-        });
-        Some(SharedString::from(if inside {
-            "w-2.5 h-2.5 rounded-full border-2 border-popover"
-        } else {
-            "hidden"
-        }))
-    }
-}
-
-fn line_elements(
-    pts: &[ChartPoint],
-    domain: [f64; 2],
-    hover_ts: Option<Signal<Option<i64>>>,
-) -> Vec<AnyElement> {
+fn line_elements(pts: &[ChartPoint], domain: [f64; 2]) -> Vec<AnyElement> {
     let mut elements = Vec::new();
     for run in smoothed_runs(pts, domain[0], domain[1]) {
         let len = run.len();
         let run_x: Vec<f64> = run.iter().map(|point| point.ts).collect();
         let run_cpu: Vec<f64> = run.iter().map(|point| point.cpu).collect();
         let run_mem: Vec<f64> = run.iter().map(|point| point.mem).collect();
-        let (run_start, run_end) = (run_x[0], run_x[len - 1]);
         let cpu_rows =
             Rows::from_columns(len, [("x".into(), run_x.clone()), ("cpu".into(), run_cpu)]);
         let mem_rows = Rows::from_columns(len, [("x".into(), run_x), ("mem".into(), run_mem)]);
-        let mut cpu = line()
-            .data(cpu_rows)
-            .x(RowAccessor::key("x"))
-            .y(RowAccessor::key("cpu"))
-            .curve(|| Curve::Linear)
-            .stroke_color(theme::cpu_color)
-            .stroke_width(px(1.0));
-        let mut mem = line()
-            .data(mem_rows)
-            .x(RowAccessor::key("x"))
-            .y(RowAccessor::key("mem"))
-            .curve(|| Curve::Linear)
-            .stroke_color(theme::mem_color)
-            .stroke_width(px(1.0));
-        if let Some(hover_ts) = hover_ts {
-            cpu = cpu
-                .hover_dot_class(run_hover_class(run_start, run_end, hover_ts))
-                .hover_dot_style(hover_dot_style(theme::cpu_color));
-            mem = mem
-                .hover_dot_class(run_hover_class(run_start, run_end, hover_ts))
-                .hover_dot_style(hover_dot_style(theme::mem_color));
-        }
-        elements.push(cpu.into_element());
-        elements.push(mem.into_element());
+        elements.push(
+            line()
+                .data(cpu_rows)
+                .x(RowAccessor::key("x"))
+                .y(RowAccessor::key("cpu"))
+                .curve(|| Curve::Linear)
+                .stroke_color(theme::cpu_color)
+                .stroke_width(px(1.0))
+                .into_element(),
+        );
+        elements.push(
+            line()
+                .data(mem_rows)
+                .x(RowAccessor::key("x"))
+                .y(RowAccessor::key("mem"))
+                .curve(|| Curve::Linear)
+                .stroke_color(theme::mem_color)
+                .stroke_width(px(1.0))
+                .into_element(),
+        );
     }
     elements
 }
@@ -1183,19 +1376,32 @@ fn axis_content(inner: Rc<HistoryInner>) -> AnyElement {
     }
 }
 
-fn pinned_rule(pointer_x: Signal<Option<f32>>, plot_width: f32) -> impl IntoElement {
+fn hover_value_line(lang: Language, cpu: Option<f64>, mem: Option<f64>) -> String {
+    let value = |v: Option<f64>| v.map_or_else(|| "--".to_string(), |v| format!("{v:.1}%"));
+    format!(
+        "{} {}  {} {}",
+        t(lang, "chart.cpu"),
+        value(cpu),
+        t(lang, "chart.mem"),
+        value(mem)
+    )
+}
+
+fn hover_line(inner: Rc<HistoryInner>) -> impl IntoElement {
+    let point = inner.hover_point;
+    let width = inner.plot_width;
     view()
         .absolute()
         .top(px(0.0))
         .bottom(px(0.0))
         .w(px(1.0))
         .left(move || {
-            px(pointer_x
+            px(point
                 .get()
-                .map_or(0.0, |x| x.clamp(0.0, (plot_width - 1.0).max(0.0))))
+                .map_or(0.0, |p| p.x.clamp(0.0, (width - 1.0).max(0.0))))
         })
         .opacity(move || {
-            if pointer_x.get().is_some() {
+            if point.get().is_some() {
                 1.0_f32
             } else {
                 0.0_f32
@@ -1203,6 +1409,112 @@ fn pinned_rule(pointer_x: Signal<Option<f32>>, plot_width: f32) -> impl IntoElem
         })
         .bg(move || nsh_base::theme().foreground.opacity(0.3))
         .pointer_events(PointerEvents::None)
+}
+
+fn hover_dot(
+    inner: Rc<HistoryInner>,
+    metric: fn(&HoverPoint) -> Option<f64>,
+    color: fn() -> Hsla,
+) -> impl IntoElement {
+    let point = inner.hover_point;
+    let style_inner = Rc::clone(&inner);
+    view()
+        .absolute()
+        .w(px(0.0))
+        .h(px(0.0))
+        .items_center()
+        .justify_center()
+        .pointer_events(PointerEvents::None)
+        .style_with(move |s| {
+            let Some(p) = point.get() else {
+                return s.hidden();
+            };
+            let Some(value) = metric(&p) else {
+                return s.hidden();
+            };
+            let height = style_inner.plot_height.get().max(1.0);
+            let inset = style_inner.hover_inset();
+            let room = (height - 2.0 * inset).max(0.0);
+            let fraction =
+                ((Y_AXIS_MAX - value) / (Y_AXIS_MAX - Y_AXIS_MIN)).clamp(0.0, 1.0) as f32;
+            let y = inset + fraction * room;
+            s.left(px(p.x)).top(px(y))
+        })
+        .child(
+            view()
+                .flex_none()
+                .app_class(Some(SharedString::from(
+                    "w-2.5 h-2.5 rounded-full border-2 border-popover",
+                )))
+                .bg(color),
+        )
+}
+
+fn hover_tooltip(inner: Rc<HistoryInner>) -> impl IntoElement {
+    let tip = inner.hover_tip;
+    let style_inner = Rc::clone(&inner);
+    let first_inner = Rc::clone(&inner);
+    let second_inner = Rc::clone(&inner);
+    let css = format!("{AXIS_LABEL_SIZE}px {}", theme::font_family_css());
+    view()
+        .absolute()
+        .app_class(tooltip_card_class())
+        .flex_col()
+        .pointer_events(PointerEvents::None)
+        .style_with(move |s| {
+            let Some(hover) = tip.get() else {
+                return s.hidden();
+            };
+            let Some(point) = style_inner.hover_point.get() else {
+                return s.hidden();
+            };
+            let first = format_ts_full(hover.ts);
+            let second = hover_value_line(style_inner.lang.get(), hover.cpu, hover.mem);
+            let width = measure_text(&css, &first)
+                .0
+                .max(measure_text(&css, &second).0)
+                + 18.0;
+            let line_height = text_metrics(&css, "0").height.0;
+            let height = line_height * 2.0 + 10.0;
+            let plot_width = style_inner.plot_width;
+            let plot_height = style_inner.plot_height.get().max(1.0);
+            let anchor_y = style_inner.pointer_y.get().unwrap_or(plot_height * 0.5);
+            let left = if point.x > plot_width * 0.5 {
+                point.x - 12.0 - width
+            } else {
+                point.x + 12.0
+            };
+            let top = if anchor_y > plot_height * 0.5 {
+                anchor_y - 12.0 - height
+            } else {
+                anchor_y + 12.0
+            };
+            let left = left.clamp(0.0, (plot_width - width).max(0.0));
+            let top = top.clamp(0.0, (plot_height - height).max(0.0));
+            s.left(px(left)).top(px(top))
+        })
+        .child(
+            text(move || {
+                first_inner
+                    .hover_tip
+                    .get()
+                    .map(|tip| format_ts_full(tip.ts))
+                    .unwrap_or_default()
+            })
+            .text_size(px(theme::CAPTION_SIZE))
+            .text_color(move || nsh_base::theme().popover_foreground),
+        )
+        .child(
+            text(move || {
+                second_inner
+                    .hover_tip
+                    .get()
+                    .map(|tip| hover_value_line(second_inner.lang.get(), tip.cpu, tip.mem))
+                    .unwrap_or_default()
+            })
+            .text_size(px(theme::CAPTION_SIZE))
+            .text_color(move || nsh_base::theme().popover_foreground),
+        )
 }
 
 fn legend_entry(
@@ -1371,11 +1683,7 @@ fn chart_status_view(inner: &Rc<HistoryInner>) -> Option<AnyElement> {
     )
 }
 
-fn chart_plot(
-    inner: Rc<HistoryInner>,
-    hover: Signal<Option<u32>>,
-    hover_ts: Signal<Option<i64>>,
-) -> impl IntoElement {
+fn chart_plot(inner: Rc<HistoryInner>) -> impl IntoElement {
     let lang = inner.lang;
     let y_ticks = y_tick_values();
 
@@ -1383,14 +1691,7 @@ fn chart_plot(
     let plot_data = move || -> Rows {
         let _ = data_inner.chart_rev.get();
         let pts = data_inner.display_points();
-        let n = pts.len();
-        let xs: Vec<f64> = pts.iter().map(|p| p.ts as f64).collect();
-        let cpus: Vec<f64> = pts.iter().map(|p| p.cpu).collect();
-        let mems: Vec<f64> = pts.iter().map(|p| p.mem).collect();
-        Rows::from_columns(
-            n,
-            [("x".into(), xs), ("cpu".into(), cpus), ("mem".into(), mems)],
-        )
+        rows_from_points(&pts)
     };
 
     let scale_inner = Rc::clone(&inner);
@@ -1407,63 +1708,8 @@ fn chart_plot(
         let _ = lines_inner.chart_rev.get();
         let domain = lines_inner.chart_domain();
         let pts = lines_inner.points();
-        line_elements(&pts, domain, Some(hover_ts))
+        line_elements(&pts, domain)
     });
-
-    let first_tooltip_inner = Rc::clone(&inner);
-    let second_tooltip_inner = Rc::clone(&inner);
-    let hover_tooltip = view()
-        .app_class(tooltip_card_class())
-        .flex_col()
-        .child(
-            text(move || {
-                let _ = first_tooltip_inner.rev.get();
-                let _ = first_tooltip_inner.chart_rev.get();
-                let idx = hover.get();
-                idx.and_then(|idx| {
-                    first_tooltip_inner
-                        .display_points()
-                        .get(idx as usize)
-                        .map(|p| format_ts_full(p.ts))
-                })
-                .unwrap_or_default()
-            })
-            .text_size(px(theme::CAPTION_SIZE))
-            .text_color(move || nsh_base::theme().popover_foreground),
-        )
-        .child(
-            text(move || {
-                let _ = second_tooltip_inner.rev.get();
-                let _ = second_tooltip_inner.chart_rev.get();
-                let lang = second_tooltip_inner.lang.get();
-                let idx = hover.get();
-                idx.and_then(|idx| {
-                    second_tooltip_inner
-                        .display_points()
-                        .get(idx as usize)
-                        .map(|p| {
-                            let cpu = if p.has_data {
-                                format!("{:.1}%", p.cpu)
-                            } else {
-                                "--".to_string()
-                            };
-                            let mem = if p.has_data {
-                                format!("{:.1}%", p.mem)
-                            } else {
-                                "--".to_string()
-                            };
-                            format!(
-                                "{} {cpu}  {} {mem}",
-                                t(lang, "chart.cpu"),
-                                t(lang, "chart.mem")
-                            )
-                        })
-                })
-                .unwrap_or_default()
-            })
-            .text_size(px(theme::CAPTION_SIZE))
-            .text_color(move || nsh_base::theme().popover_foreground),
-        );
 
     let description_inner = Rc::clone(&inner);
     let chart_description = move || -> String {
@@ -1522,12 +1768,9 @@ fn chart_plot(
                     .get(idx as usize)
                     .map(|point| point.ts)
             });
-            hover_ts.set(ts);
-            hover.set(*index);
+            hover_index_inner.keyboard_ts.set(ts);
+            hover_index_inner.hover_changed();
         })
-        .tooltip_placement(TooltipPlacement::Pointer)
-        .tooltip_offset(px(12.0))
-        .tooltip_content(hover_tooltip)
         .text_size(px(theme::CAPTION_SIZE))
         .text_color(dim)
         .flex_1()
@@ -1586,7 +1829,7 @@ fn outgoing_plot(inner: Rc<HistoryInner>, snapshot: Rc<ChartSnapshot>) -> AnyEle
     let lines_snapshot = Rc::clone(&snapshot);
     let lines = dynamic(move || -> Vec<AnyElement> {
         let pts = snapshot_points(&lines_snapshot);
-        line_elements(&pts, lines_snapshot.window.domain, None)
+        line_elements(&pts, lines_snapshot.window.domain)
     });
     let motion_inner = Rc::clone(&inner);
     let label_inner = Rc::clone(&inner);
@@ -1635,12 +1878,7 @@ fn outgoing_plot(inner: Rc<HistoryInner>, snapshot: Rc<ChartSnapshot>) -> AnyEle
         .into_element()
 }
 
-fn history_body(
-    inner: Rc<HistoryInner>,
-    hover: Signal<Option<u32>>,
-    hover_ts: Signal<Option<i64>>,
-    pointer_x: Signal<Option<f32>>,
-) -> impl IntoElement {
+fn history_body(inner: Rc<HistoryInner>) -> impl IntoElement {
     let chart_cond = Rc::clone(&inner);
     let chart_then = Rc::clone(&inner);
     let chart = when(
@@ -1665,17 +1903,20 @@ fn history_body(
                 .relative()
                 .flex_col()
                 .child(overlay)
-                .child(chart_plot(Rc::clone(&chart_then), hover, hover_ts))
+                .child(chart_plot(Rc::clone(&chart_then)))
         },
     );
     let status_inner = Rc::clone(&inner);
     let status = dynamic(move || chart_status_view(&status_inner));
     let axis_inner = Rc::clone(&inner);
     let axis = dynamic(move || axis_content(Rc::clone(&axis_inner)));
-    let plot_width = inner.plot_width;
     let move_inner = Rc::clone(&inner);
-    let move_pointer = pointer_x;
-    let leave_pointer = pointer_x;
+    let leave_inner = Rc::clone(&inner);
+    let layout_inner = Rc::clone(&inner);
+    let line_inner = Rc::clone(&inner);
+    let cpu_inner = Rc::clone(&inner);
+    let mem_inner = Rc::clone(&inner);
+    let tip_inner = Rc::clone(&inner);
     view()
         .flex_1()
         .w_full()
@@ -1700,20 +1941,42 @@ fn history_body(
                                 .w_full()
                                 .relative()
                                 .flex_col()
+                                .on_layout(move |bounds: &Bounds<Points>| {
+                                    layout_inner.plot_height.set(bounds.size.height.0);
+                                })
                                 .on_mouse_move(move |event: &MouseEvent| {
                                     if move_inner.switching() {
-                                        move_pointer.set(None);
+                                        move_inner.pointer_x.set(None);
+                                        move_inner.pointer_y.set(None);
+                                        move_inner.clear_hover();
                                         return;
                                     }
                                     let x = event.position.x.0;
-                                    move_pointer.set(
-                                        (x.is_finite() && (0.0..=plot_width).contains(&x))
-                                            .then_some(x),
-                                    );
+                                    let y = event.position.y.0;
+                                    if x.is_finite()
+                                        && y.is_finite()
+                                        && (0.0..=move_inner.plot_width).contains(&x)
+                                    {
+                                        move_inner.pointer_x.set(Some(x));
+                                        move_inner.pointer_y.set(Some(y.max(0.0)));
+                                        move_inner.hover_changed();
+                                    } else {
+                                        move_inner.pointer_x.set(None);
+                                        move_inner.pointer_y.set(None);
+                                        move_inner.clear_hover();
+                                    }
                                 })
-                                .on_mouse_leave(move |_: &MouseEvent| leave_pointer.set(None))
+                                .on_mouse_leave(move |_: &MouseEvent| {
+                                    leave_inner.pointer_x.set(None);
+                                    leave_inner.pointer_y.set(None);
+                                    leave_inner.hover_point.set(None);
+                                    leave_inner.hover_tip.set(None);
+                                })
                                 .child(chart)
-                                .child(pinned_rule(pointer_x, plot_width))
+                                .child(hover_line(line_inner))
+                                .child(hover_dot(cpu_inner, |p| p.cpu, theme::cpu_color))
+                                .child(hover_dot(mem_inner, |p| p.mem, theme::mem_color))
+                                .child(hover_tooltip(tip_inner))
                                 .child(status),
                         ),
                 )
@@ -1784,15 +2047,20 @@ pub(crate) fn history_view(lang: Signal<Language>, popup_width: f32) -> impl Int
         anim_zero,
         transition_rev: signal(0u64),
         zoom_armed: signal(false),
+        pointer_x: signal(Option::<f32>::None),
+        pointer_y: signal(Option::<f32>::None),
+        hover_point: signal(Option::<HoverPoint>::None),
+        hover_tip: signal(Option::<HoverTip>::None),
+        keyboard_ts: signal(Option::<i64>::None),
+        hover_loop: Cell::new(false),
+        plot_height: Cell::new(0.0),
+        y_inset: Cell::new(0.0),
         rev: signal(0u64),
         chart_rev: signal(0u64),
         copied: signal(false),
         copy_failed: signal(false),
         copy_seq: Cell::new(0),
     });
-    let hover = signal(Option::<u32>::None);
-    let hover_ts = signal(Option::<i64>::None);
-    let pointer_x = signal(Option::<f32>::None);
 
     let loop_inner = Rc::clone(&inner);
     spawn(async move {
@@ -1862,9 +2130,6 @@ pub(crate) fn history_view(lang: Signal<Language>, popup_width: f32) -> impl Int
             range_width,
             move || {
                 press_inner.select_range(r);
-                hover.set(None);
-                hover_ts.set(None);
-                pointer_x.set(None);
             },
         ));
     }
@@ -1995,7 +2260,7 @@ pub(crate) fn history_view(lang: Signal<Language>, popup_width: f32) -> impl Int
                 .child(copy_button),
         );
 
-    let body = history_body(Rc::clone(&inner), hover, hover_ts, pointer_x);
+    let body = history_body(Rc::clone(&inner));
 
     let mut popup_backdrop = MacOsBackdrop::default();
     popup_backdrop.blending = MacOsBackdropBlending::BehindWindow;

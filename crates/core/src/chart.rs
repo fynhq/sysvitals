@@ -287,6 +287,58 @@ pub fn smoothed_runs(points: &[ChartPoint], from: f64, to: f64) -> Vec<Vec<PlotP
     out
 }
 
+// The curve value at `t` inside the shown window: the same monotone cubic the lines draw; gaps and
+// single-point runs have no curve.
+pub fn sample_at(points: &[ChartPoint], from: f64, to: f64, t: f64) -> Option<(f64, f64)> {
+    if !t.is_finite() || !from.is_finite() || !to.is_finite() || t < from || t > to {
+        return None;
+    }
+    for range in data_runs(points) {
+        let run = &points[range];
+        if run.len() < 2 {
+            continue;
+        }
+        let start = run[0].ts as f64;
+        let end = run[run.len() - 1].ts as f64;
+        if t < start || t > end {
+            continue;
+        }
+        let xs: Vec<f64> = run.iter().map(|point| point.ts as f64).collect();
+        let cpu: Vec<f64> = run.iter().map(|point| point.cpu).collect();
+        let mem: Vec<f64> = run.iter().map(|point| point.mem).collect();
+        let (cpu_m, mem_m) = (monotone_tangents(&xs, &cpu), monotone_tangents(&xs, &mem));
+        let index = xs
+            .partition_point(|&x| x < t)
+            .saturating_sub(1)
+            .min(xs.len() - 2);
+        let h = xs[index + 1] - xs[index];
+        if h <= 0.0 {
+            continue;
+        }
+        let u = ((t - xs[index]) / h).clamp(0.0, 1.0);
+        let cpu_value = hermite(
+            cpu[index],
+            cpu_m[index],
+            cpu[index + 1],
+            cpu_m[index + 1],
+            h,
+            u,
+        )
+        .clamp(0.0, 100.0);
+        let mem_value = hermite(
+            mem[index],
+            mem_m[index],
+            mem[index + 1],
+            mem_m[index + 1],
+            h,
+            u,
+        )
+        .clamp(0.0, 100.0);
+        return Some((cpu_value, mem_value));
+    }
+    None
+}
+
 // The curve starts at the first real bucket instead of padding leading empty slots.
 pub fn trim_leading_gap(query: &mut VisibleQuery, buckets: &[Bucket]) {
     if let Some(first) = buckets.first() {
@@ -642,6 +694,33 @@ mod tests {
             .iter()
             .flatten()
             .all(|point| point.ts < 21.0 || point.ts > 39.0));
+    }
+
+    #[test]
+    fn sample_at_interpolates_inside_runs_and_returns_none_in_gaps() {
+        let query = VisibleQuery {
+            from: 0,
+            to: 60,
+            bucket: 10,
+        };
+        let buckets = vec![
+            bucket(0, 0.0, 10.0),
+            bucket(10, 10.0, 20.0),
+            bucket(20, 20.0, 30.0),
+            bucket(40, 40.0, 50.0),
+            bucket(50, 50.0, 60.0),
+        ];
+        let points = points(query, &buckets);
+        let at_knot = sample_at(&points, 5.0, 45.0, 10.0).expect("knot");
+        assert!((at_knot.0 - 10.0).abs() < 1e-6);
+        assert!((at_knot.1 - 20.0).abs() < 1e-6);
+        let middle = sample_at(&points, 5.0, 45.0, 15.0).expect("between");
+        assert!(middle.0 > 10.0 && middle.0 < 20.0);
+        assert!(middle.1 > 20.0 && middle.1 < 30.0);
+        assert!(sample_at(&points, 5.0, 45.0, 30.0).is_none());
+        assert!(sample_at(&points, 5.0, 45.0, 4.0).is_none());
+        assert!(sample_at(&points, 5.0, 45.0, 46.0).is_none());
+        assert!(sample_at(&points[..1], 0.0, 10.0, 5.0).is_none());
     }
 
     #[test]

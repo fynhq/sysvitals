@@ -4,7 +4,8 @@ use std::time::Instant;
 
 pub(crate) use sysvitals_core::chart::{
     axis_labels, build_csv, fit_axis_labels, fmt_date_time, format_ts_full, local_offset_at,
-    points, query_buckets, smoothed_runs, trim_leading_gap, ChartPoint, TimeRange, VisibleQuery,
+    points, query_buckets, sample_at, smoothed_runs, trim_leading_gap, ChartPoint, TimeRange,
+    VisibleQuery,
 };
 
 pub(crate) const SLIDE_INTERVAL: std::time::Duration = std::time::Duration::from_millis(250);
