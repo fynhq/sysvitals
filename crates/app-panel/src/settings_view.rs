@@ -352,12 +352,9 @@ fn prefix_cell(
                         } else {
                             theme::control_fill_default()
                         })
-                        .border(px(1.0))
-                        .border_color(if field_glass {
-                            AdaptiveColor::TRANSPARENT
-                        } else {
-                            theme::control_stroke_default()
-                        })
+                        // nsh 0.12 crops the rim of non-interactive glass on macOS, so the field keeps its own hairline.
+                        .border(px(theme::hairline()))
+                        .border_color(theme::control_stroke_default())
                         .transition_colors()
                         .duration(150.0)
                         .ease_out()
