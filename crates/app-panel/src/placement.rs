@@ -46,7 +46,8 @@ pub(crate) fn display_for_anchor<'a>(
 }
 
 pub(crate) const SETTINGS_WIDTH: f32 = if crate::theme::IS_MACOS { 400.0 } else { 440.0 };
-pub(crate) const SETTINGS_HEIGHT: f32 = if crate::theme::IS_MACOS { 680.0 } else { 760.0 };
+// macOS: three groups plus the footer measure about 615pt; 620 leaves headroom for the keep-one hint row.
+pub(crate) const SETTINGS_HEIGHT: f32 = if crate::theme::IS_MACOS { 620.0 } else { 760.0 };
 pub(crate) const SETTINGS_MIN_WIDTH: f32 = SETTINGS_WIDTH;
 pub(crate) const SETTINGS_MIN_HEIGHT: f32 = 420.0;
 
@@ -144,6 +145,18 @@ mod tests {
         assert_eq!(placement.width, 680.0);
         assert_eq!(placement.height, 390.0);
         assert_eq!((placement.origin.x.0, placement.origin.y.0), (610.0, 642.0));
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn the_macos_settings_window_opens_at_its_content_height() {
+        let displays = [display(0.0, 0.0, 1512.0, 982.0)];
+        let placement = settings_placement(None, &displays);
+        assert_eq!((placement.width, placement.height), (400.0, 620.0));
+        assert_eq!(
+            (placement.origin.x.0, placement.origin.y.0),
+            ((1512.0 - 400.0) / 2.0, (942.0 - 620.0) / 2.0)
+        );
     }
 
     #[test]

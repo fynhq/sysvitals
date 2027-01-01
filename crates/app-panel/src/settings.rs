@@ -462,8 +462,9 @@ fn open_settings_window(
     } else {
         Backdrop::None
     });
-    attrs.resizable = Some(!theme::IS_MACOS);
-    attrs.maximizable = Some(false);
+    attrs.resizable = Some(true);
+    // macOS enables the green zoom button through `maximizable`; Windows stays resizable with maximize off.
+    attrs.maximizable = Some(theme::IS_MACOS);
     // Keep the content width floor even on platforms whose frame still allows a resize.
     attrs.min_size = Some(Some(size(
         px(placement::SETTINGS_MIN_WIDTH),
