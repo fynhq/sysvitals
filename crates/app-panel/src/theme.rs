@@ -314,6 +314,14 @@ pub fn focus_outer() -> AdaptiveColor {
     AdaptiveColor::new(hsla(0.0, 0.0, 0.0, 228.0 / 255.0), hsla(0.0, 0.0, 1.0, 1.0))
 }
 
+pub fn focus_indicator() -> AdaptiveColor {
+    if IS_MACOS {
+        nsh_base::theme().ring
+    } else {
+        nsh_base::theme().primary
+    }
+}
+
 pub fn success_color() -> AdaptiveColor {
     if IS_MACOS {
         AdaptiveColor::new(
@@ -401,6 +409,7 @@ pub struct AccentPalette {
     on_light: u32,
     dark: u32,
     on_dark: u32,
+    focus: u32,
 }
 
 fn hex(color: u32) -> String {
@@ -499,12 +508,11 @@ pub fn system_accent_hex() -> Option<u32> {
 }
 
 #[cfg(target_os = "macos")]
-pub fn system_accent_hex() -> Option<u32> {
+fn ns_color_hex(color: &objc2_app_kit::NSColor) -> Option<u32> {
     use objc2::rc::Retained;
-    use objc2_app_kit::{NSColor, NSColorSpace};
-    let color = NSColor::controlAccentColor();
+    use objc2_app_kit::NSColorSpace;
     let srgb = NSColorSpace::sRGBColorSpace();
-    let converted: Retained<NSColor> = color.colorUsingColorSpace(&srgb)?;
+    let converted: Retained<objc2_app_kit::NSColor> = color.colorUsingColorSpace(&srgb)?;
     let (mut r, mut g, mut b, mut a) = (0f64, 0f64, 0f64, 0f64);
     // SAFETY: four valid out-pointers for the sRGB components.
     unsafe { converted.getRed_green_blue_alpha(&mut r, &mut g, &mut b, &mut a) };
@@ -512,19 +520,32 @@ pub fn system_accent_hex() -> Option<u32> {
     Some((to8(r) << 16) | (to8(g) << 8) | to8(b))
 }
 
+#[cfg(target_os = "macos")]
+pub fn system_accent_hex() -> Option<u32> {
+    ns_color_hex(&objc2_app_kit::NSColor::controlAccentColor())
+}
+
+#[cfg(target_os = "macos")]
+fn system_focus_hex() -> Option<u32> {
+    ns_color_hex(&objc2_app_kit::NSColor::keyboardFocusIndicatorColor())
+}
+
 #[cfg(not(any(windows, target_os = "macos")))]
 pub fn system_accent_hex() -> Option<u32> {
     None
 }
 
-pub async fn accent_on_main() -> Option<u32> {
+async fn system_colors_on_main() -> (Option<u32>, Option<u32>) {
     #[cfg(target_os = "macos")]
     {
-        run_on_main_thread(system_accent_hex).await.ok().flatten()
+        run_on_main_thread(|| (system_accent_hex(), system_focus_hex()))
+            .await
+            .ok()
+            .unwrap_or((None, None))
     }
     #[cfg(not(target_os = "macos"))]
     {
-        system_accent_hex()
+        (system_accent_hex(), None)
     }
 }
 
@@ -539,16 +560,20 @@ async fn current_palette() -> AccentPalette {
                 on_light: ON_LIGHT,
                 dark: light2,
                 on_dark: ON_DARK,
+                focus: dark1,
             };
         }
     }
-    let base = accent_on_main().await.unwrap_or(0x0067c0);
+    let (accent, focus) = system_colors_on_main().await;
+    let base = accent.unwrap_or(0x0067c0);
+    let focus = focus.unwrap_or(base);
     let on = contrast_on(base);
     AccentPalette {
         light: base,
         on_light: on,
         dark: base,
         on_dark: on,
+        focus,
     }
 }
 
@@ -603,6 +628,10 @@ fn theme_json(palette: &AccentPalette) -> String {
             .replace(
                 "\"destructive\": \"#c42b1c\"",
                 "\"destructive\": \"#ff3b30\"",
+            )
+            .replace(
+                "\"ring\": \"rgba(0, 0, 0, 0.894)\"",
+                &format!("\"ring\": \"{}\"", hex(palette.focus)),
             );
         dark = dark
             .replace("\"background\": \"#202020\"", "\"background\": \"#1e1e1e\"")
@@ -638,6 +667,10 @@ fn theme_json(palette: &AccentPalette) -> String {
             .replace(
                 "\"destructive\": \"#ff99a4\"",
                 "\"destructive\": \"#ff453a\"",
+            )
+            .replace(
+                "\"ring\": \"#ffffff\"",
+                &format!("\"ring\": \"{}\"", hex(palette.focus)),
             );
     }
     if dark.is_empty() {
@@ -747,6 +780,7 @@ mod tests {
             on_light: 0xffffff,
             dark: 0xabcdef,
             on_dark: 0x000000,
+            focus: 0xfedcba,
         };
         let json = super::theme_json(&palette);
         assert!(json.contains("\"primary\": \"#123456\""));
@@ -778,6 +812,8 @@ mod tests {
             "\"card\": \"rgba(255, 255, 255, 0.051)\"",
             "\"muted-foreground\": \"rgba(255, 255, 255, 0.773)\"",
             "\"destructive\": \"#ff99a4\"",
+            "\"ring\": \"rgba(0, 0, 0, 0.894)\"",
+            "\"ring\": \"#ffffff\"",
         ] {
             assert!(
                 super::THEME_JSON.contains(needle),
@@ -794,10 +830,12 @@ mod tests {
             on_light: 0xffffff,
             dark: 0x0a84ff,
             on_dark: 0xffffff,
+            focus: 0x007aff,
         };
         let json = super::theme_json(&palette);
         assert!(json.contains("\"background\": \"#ececec\""));
         assert!(json.contains("\"card\": \"#ffffff\""));
+        assert!(json.contains("\"ring\": \"#007aff\""));
         assert!(json.contains("\"background\": \"#1e1e1e\""));
         assert!(json.contains("\"card\": \"rgba(255, 255, 255, 0.10)\""));
     }

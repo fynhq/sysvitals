@@ -59,7 +59,7 @@ fn ring_style<E: Styled>(el: E, shown: Signal<bool>) -> E {
             if !shown.get() {
                 AdaptiveColor::TRANSPARENT
             } else if mac {
-                nsh_base::theme().primary.opacity(0.55)
+                theme::focus_indicator().opacity(0.55)
             } else {
                 theme::focus_outer()
             }

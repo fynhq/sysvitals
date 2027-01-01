@@ -151,9 +151,16 @@ fn select_trigger(label: impl IntoReactive<SharedString>, open: Signal<bool>) ->
         )
 }
 
+fn select_popup_macos() -> MacOsViewProps {
+    let mut backdrop = MacOsBackdrop::default();
+    backdrop.material = MacOsBackdropMaterial::Menu;
+    backdrop.blending = MacOsBackdropBlending::BehindWindow;
+    MacOsViewProps::default().backdrop(backdrop)
+}
+
 fn select_popup_class() -> &'static str {
     if theme::IS_MACOS {
-        "rounded-[12px] border-[0.5px] border-border bg-popover p-1 shadow-lg corner-squircle transition-[opacity,transform] duration-150 ease-out"
+        "rounded-[12px] border-[0.5px] border-border bg-transparent p-1 shadow-lg corner-squircle transition-[opacity,transform] duration-150 ease-out"
     } else {
         "rounded-[8px] border border-border bg-popover p-1 shadow-lg transition-[opacity,transform] duration-150 ease-out"
     }
@@ -372,7 +379,7 @@ fn prefix_cell(
                             } else {
                                 theme::control_fill_input_active()
                             })
-                            .border_color(move || nsh_base::theme().primary)
+                            .border_color(theme::focus_indicator)
                         })
                         .when(field_glass, |v| {
                             v.glass_effect(GlassEffect::Regular)
@@ -495,6 +502,7 @@ pub(crate) fn settings_view(core: &Rc<Core>) -> impl IntoElement {
         })
         .accessibility_label(move || SharedString::from(t(form.lang.get(), "settings.language")))
         .popup_class(select_popup_class())
+        .popup_macos(select_popup_macos())
         .popup_starting_class(select_popup_starting_class())
         .popup_ending_class(select_popup_ending_class())
         .item_class(select_item_class())
@@ -697,6 +705,7 @@ pub(crate) fn settings_view(core: &Rc<Core>) -> impl IntoElement {
                             SharedString::from(t(form.lang.get(), "settings.anchor"))
                         })
                         .popup_class(select_popup_class())
+                        .popup_macos(select_popup_macos())
                         .popup_starting_class(select_popup_starting_class())
                         .popup_ending_class(select_popup_ending_class())
                         .item_class(select_item_class())
@@ -782,6 +791,7 @@ pub(crate) fn settings_view(core: &Rc<Core>) -> impl IntoElement {
                         SharedString::from(t(form.lang.get(), margin_title_key))
                     })
                     .popup_class(select_popup_class())
+                    .popup_macos(select_popup_macos())
                     .popup_starting_class(select_popup_starting_class())
                     .popup_ending_class(select_popup_ending_class())
                     .item_class(select_item_class())
@@ -907,7 +917,7 @@ pub(crate) fn settings_view(core: &Rc<Core>) -> impl IntoElement {
                 .child(
                     text(version_label)
                         .text_size(px(theme::CAPTION_SIZE))
-                        .text_color(move || nsh_base::theme().primary),
+                        .text_color(theme::text_secondary),
                 ),
         );
 

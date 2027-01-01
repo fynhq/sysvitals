@@ -23,7 +23,11 @@ fn icon_markup(body: &str) -> String {
 }
 
 fn icon_svg(source: ImageSrc) -> Svg {
-    svg(source).w(px(16.0)).h(px(16.0)).flex_shrink_0()
+    svg(source)
+        .w(px(16.0))
+        .h(px(16.0))
+        .flex_shrink_0()
+        .accessibility_elements_hidden(true)
 }
 
 icons! {
