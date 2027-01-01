@@ -46,17 +46,18 @@ fn margin_items() -> Vec<SelectItem> {
 }
 
 fn section_title(icon: Svg, label: impl IntoReactive<SharedString>) -> impl IntoElement {
-    view()
-        .flex_row()
-        .items_center()
-        .gap(px(8.0))
-        .child(icon.text_color(dim))
-        .child(
-            text(label)
-                .role(AccessibilityRole::Header)
-                .text_size(px(theme::BODY_SIZE))
-                .text_color(fg),
-        )
+    let mut row = view().w_full().flex_row().items_center().gap(px(8.0));
+    if theme::IS_MACOS {
+        row = row.ps(px(theme::ROW_PADDING_X));
+    } else {
+        row = row.child(icon.text_color(dim));
+    }
+    row.child(
+        text(label)
+            .role(AccessibilityRole::Header)
+            .text_size(px(theme::BODY_SIZE))
+            .text_color(if theme::IS_MACOS { dim() } else { fg() }),
+    )
 }
 
 fn section(
@@ -73,10 +74,10 @@ fn section(
 }
 
 fn select_trigger(label: impl IntoReactive<SharedString>, open: Signal<bool>) -> impl IntoElement {
-    let glass = theme::glass_available();
+    let glass = theme::IS_MACOS && theme::glass_available();
     let open_bg = move || {
         if glass {
-            theme::glass_button_active()
+            theme::glass_pressed_wash()
         } else {
             theme::control_fill_tertiary()
         }
@@ -85,7 +86,7 @@ fn select_trigger(label: impl IntoReactive<SharedString>, open: Signal<bool>) ->
         if open.get() {
             open_bg()
         } else if glass {
-            theme::glass_button_bg()
+            AdaptiveColor::TRANSPARENT
         } else {
             theme::control_fill_default()
         }
@@ -94,9 +95,16 @@ fn select_trigger(label: impl IntoReactive<SharedString>, open: Signal<bool>) ->
         if open.get() {
             open_bg()
         } else if glass {
-            theme::glass_button_hover()
+            theme::glass_hover_wash()
         } else {
             theme::control_fill_secondary()
+        }
+    };
+    let border_color = move || {
+        if glass {
+            AdaptiveColor::TRANSPARENT
+        } else {
+            theme::control_stroke_default()
         }
     };
     FocusRing::new()
@@ -111,9 +119,10 @@ fn select_trigger(label: impl IntoReactive<SharedString>, open: Signal<bool>) ->
                 .justify_between()
                 .gap(px(8.0))
                 .rounded(px(CONTROL_RADIUS))
+                .when(theme::IS_MACOS, |v| v.border_curve(BorderCurve::Continuous))
                 .bg(base_bg)
-                .border_1()
-                .border_color(theme::control_stroke_default())
+                .border(px(theme::hairline()))
+                .border_color(border_color)
                 .transition_colors()
                 .duration(150.0)
                 .ease_out()
@@ -121,6 +130,7 @@ fn select_trigger(label: impl IntoReactive<SharedString>, open: Signal<bool>) ->
                 .active(move |s| s.bg(open_bg))
                 .when(glass, |v| {
                     v.glass_effect(GlassEffect::Regular.interactive())
+                        .glass_tint_color(theme::glass_tint())
                 }),
         )
         .child(
@@ -143,7 +153,7 @@ fn select_trigger(label: impl IntoReactive<SharedString>, open: Signal<bool>) ->
 
 fn select_popup_class() -> &'static str {
     if theme::IS_MACOS {
-        "rounded-[10px] border border-border bg-popover p-1 shadow-lg transition-[opacity,transform] duration-150 ease-out"
+        "rounded-[12px] border-[0.5px] border-border bg-popover p-1 shadow-lg corner-squircle transition-[opacity,transform] duration-150 ease-out"
     } else {
         "rounded-[8px] border border-border bg-popover p-1 shadow-lg transition-[opacity,transform] duration-150 ease-out"
     }
@@ -163,7 +173,7 @@ fn select_popup_ending_class() -> &'static str {
 
 fn select_item_class() -> &'static str {
     if theme::IS_MACOS {
-        "group flex items-center min-h-[26px] px-[10px] py-1 rounded-[5px] focus:bg-primary"
+        "group flex items-center min-h-[28px] px-[10px] py-1 rounded-[8px] focus:bg-primary"
     } else {
         "flex items-center min-h-[32px] px-3 py-1.5 rounded-[3px] focus:bg-accent selected:bg-accent transition-colors duration-100 ease-out"
     }
@@ -248,7 +258,7 @@ fn error_banner(title: String, hint: String) -> impl IntoElement {
                 .p(px(16.0))
                 .rounded(px(theme::CARD_RADIUS))
                 .bg(theme::critical_bg())
-                .border_1()
+                .border(px(theme::hairline()))
                 .border_color(border)
                 .role(AccessibilityRole::Alert)
                 .label(title.clone())
@@ -336,19 +346,24 @@ fn prefix_cell(
                         .ps(px(10.0))
                         .pe(px(36.0))
                         .rounded(px(CONTROL_RADIUS))
+                        .when(theme::IS_MACOS, |v| v.border_curve(BorderCurve::Continuous))
                         .bg(if field_glass {
-                            theme::glass_button_bg()
+                            AdaptiveColor::TRANSPARENT
                         } else {
                             theme::control_fill_default()
                         })
-                        .border_1()
-                        .border_color(theme::control_stroke_default())
+                        .border(px(1.0))
+                        .border_color(if field_glass {
+                            AdaptiveColor::TRANSPARENT
+                        } else {
+                            theme::control_stroke_default()
+                        })
                         .transition_colors()
                         .duration(150.0)
                         .ease_out()
                         .hover(move |s| {
                             s.bg(if field_glass {
-                                theme::glass_button_hover()
+                                theme::glass_hover_wash()
                             } else {
                                 theme::control_fill_secondary()
                             })
@@ -356,13 +371,16 @@ fn prefix_cell(
                         .inline_style(center_input_text())
                         .focus(move |s| {
                             s.bg(if field_glass {
-                                theme::glass_button_hover()
+                                AdaptiveColor::TRANSPARENT
                             } else {
                                 theme::control_fill_input_active()
                             })
                             .border_color(move || nsh_base::theme().primary)
                         })
-                        .when(field_glass, |v| v.glass_effect(GlassEffect::Regular)),
+                        .when(field_glass, |v| {
+                            v.glass_effect(GlassEffect::Regular)
+                                .glass_tint_color(theme::glass_tint())
+                        }),
                 )
                 .child(
                     view()
@@ -855,7 +873,6 @@ pub(crate) fn settings_view(core: &Rc<Core>) -> impl IntoElement {
     };
 
     let version_label = format!("SysVitals {SV_BUILD_ID}");
-    let footer_glass = theme::IS_MACOS && theme::glass_available();
     let footer = view()
         .w_full()
         .pt(px(4.0))
@@ -883,41 +900,12 @@ pub(crate) fn settings_view(core: &Rc<Core>) -> impl IntoElement {
                         .items_center()
                         .justify_center()
                         .rounded(px(CONTROL_RADIUS))
-                        .border_1()
-                        .border_color(move || {
-                            if footer_glass {
-                                theme::control_stroke_default()
-                            } else {
-                                AdaptiveColor::TRANSPARENT
-                            }
-                        })
-                        .bg(move || {
-                            if footer_glass {
-                                theme::glass_button_bg()
-                            } else {
-                                AdaptiveColor::TRANSPARENT
-                            }
-                        })
+                        .when(theme::IS_MACOS, |v| v.border_curve(BorderCurve::Continuous))
                         .transition_colors()
                         .duration(150.0)
                         .ease_out()
-                        .hover(move |s| {
-                            s.bg(if footer_glass {
-                                theme::glass_button_hover()
-                            } else {
-                                theme::subtle_fill_secondary()
-                            })
-                        })
-                        .active(move |s| {
-                            s.bg(if footer_glass {
-                                theme::glass_button_active()
-                            } else {
-                                theme::subtle_fill_tertiary()
-                            })
-                        })
-                        .when(footer_glass, |v| {
-                            v.glass_effect(GlassEffect::Regular.interactive())
-                        }),
+                        .hover(move |s| s.bg(theme::subtle_fill_secondary()))
+                        .active(move |s| s.bg(theme::subtle_fill_tertiary())),
                 )
                 .child(
                     text(version_label)
@@ -965,7 +953,7 @@ pub(crate) fn settings_view(core: &Rc<Core>) -> impl IntoElement {
             .child(
                 text(move || t(form.lang.get(), "settings.title").to_string())
                     .text_size(px(theme::BODY_SIZE))
-                    .font_weight(FontWeight::MEDIUM)
+                    .font_weight(FontWeight::SEMIBOLD)
                     .text_color(fg),
             ),
     );

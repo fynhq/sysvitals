@@ -1177,13 +1177,19 @@ fn x_axis_view(inner: Rc<HistoryInner>) -> impl IntoElement {
         let label_domain = draw_inner.label_domain();
         let domain = draw_inner.chart_domain();
         let ticks = chart_ticks(&labels, label_domain, (domain[0], domain[1]), plot_width);
+        let tick_width = theme::hairline();
         let tick_color = color(nsh_base::theme().foreground.opacity(0.3));
         let mut painter = Painter::new()
             .fill_style(tick_color)
             .font(&css)
             .text_baseline(CanvasTextBaseline::Top);
         for tick in &ticks {
-            painter = painter.fill_rect(px(tick.anchor - 0.5), px(0.0), px(1.0), px(4.0));
+            painter = painter.fill_rect(
+                px(tick.anchor - tick_width * 0.5),
+                px(0.0),
+                px(tick_width),
+                px(4.0),
+            );
         }
         painter = painter
             .fill_style_from_view(SvgPaint::CurrentColor)
@@ -1250,9 +1256,11 @@ fn zoom_axis_canvas(
         .iter()
         .map(|tick| scale.mul(tick.anchor).add(&offset))
         .collect();
+    let tick_width = theme::hairline();
+    let tick_half = tick_width * 0.5;
     let tick_nodes: Vec<AnimatedNode> = ticks
         .iter()
-        .map(|tick| scale.mul(tick.anchor).add(&offset).sub(0.5_f32))
+        .map(|tick| scale.mul(tick.anchor).add(&offset).sub(tick_half))
         .collect();
     let left_edge = offset;
     let right_edge = scale.mul(plot_width).add(&offset);
@@ -1264,7 +1272,7 @@ fn zoom_axis_canvas(
             .font(&css)
             .text_baseline(CanvasTextBaseline::Top);
         for x in tick_nodes.iter() {
-            painter = painter.fill_rect(x, px(0.0), px(1.0), px(4.0));
+            painter = painter.fill_rect(x, px(0.0), px(tick_width), px(4.0));
         }
         painter = painter
             .fill_style_from_view(SvgPaint::CurrentColor)
@@ -1390,15 +1398,16 @@ fn hover_value_line(lang: Language, cpu: Option<f64>, mem: Option<f64>) -> Strin
 fn hover_line(inner: Rc<HistoryInner>) -> impl IntoElement {
     let point = inner.hover_point;
     let width = inner.plot_width;
+    let line_width = theme::hairline();
     view()
         .absolute()
         .top(px(0.0))
         .bottom(px(0.0))
-        .w(px(1.0))
+        .w(px(line_width))
         .left(move || {
             px(point
                 .get()
-                .map_or(0.0, |p| p.x.clamp(0.0, (width - 1.0).max(0.0))))
+                .map_or(0.0, |p| p.x.clamp(0.0, (width - line_width).max(0.0))))
         })
         .opacity(move || {
             if point.get().is_some() {
@@ -1418,6 +1427,11 @@ fn hover_dot(
 ) -> impl IntoElement {
     let point = inner.hover_point;
     let style_inner = Rc::clone(&inner);
+    let ring_width = if theme::IS_MACOS {
+        theme::hairline()
+    } else {
+        2.0
+    };
     view()
         .absolute()
         .w(px(0.0))
@@ -1443,9 +1457,9 @@ fn hover_dot(
         .child(
             view()
                 .flex_none()
-                .app_class(Some(SharedString::from(
-                    "w-2.5 h-2.5 rounded-full border-2 border-popover",
-                )))
+                .app_class(Some(SharedString::from(format!(
+                    "w-2.5 h-2.5 rounded-full border-[{ring_width}px] border-popover"
+                ))))
                 .bg(color),
         )
 }
@@ -1778,7 +1792,8 @@ fn chart_plot(inner: Rc<HistoryInner>) -> impl IntoElement {
         .child(
             grid()
                 .y(y_ticks.clone())
-                .stroke_color(move || color(nsh_base::theme().foreground.opacity(0.12))),
+                .stroke_color(move || color(nsh_base::theme().foreground.opacity(0.12)))
+                .stroke_width(px(theme::hairline())),
         )
         .child(lines)
         .child(
@@ -1790,7 +1805,10 @@ fn chart_plot(inner: Rc<HistoryInner>) -> impl IntoElement {
                 }))
                 .label_class("pr-1.5")
                 .label_style(axis_label_style())
-                .tick_class("w-1 h-px bg-foreground/30"),
+                .tick_class(SharedString::from(format!(
+                    "w-1 h-[{}px] bg-foreground/30",
+                    theme::hairline()
+                ))),
         );
     view()
         .flex_1()
@@ -1854,7 +1872,8 @@ fn outgoing_plot(inner: Rc<HistoryInner>, snapshot: Rc<ChartSnapshot>) -> AnyEle
         .child(
             grid()
                 .y(y_ticks.clone())
-                .stroke_color(move || color(nsh_base::theme().foreground.opacity(0.12))),
+                .stroke_color(move || color(nsh_base::theme().foreground.opacity(0.12)))
+                .stroke_width(px(theme::hairline())),
         )
         .child(lines)
         .child(
@@ -1866,7 +1885,10 @@ fn outgoing_plot(inner: Rc<HistoryInner>, snapshot: Rc<ChartSnapshot>) -> AnyEle
                 }))
                 .label_class("pr-1.5")
                 .label_style(axis_label_style())
-                .tick_class("w-1 h-px bg-foreground/30"),
+                .tick_class(SharedString::from(format!(
+                    "w-1 h-[{}px] bg-foreground/30",
+                    theme::hairline()
+                ))),
         );
     view()
         .absolute()
@@ -2139,7 +2161,6 @@ pub(crate) fn history_view(lang: Signal<Language>, popup_width: f32) -> impl Int
     let hint_inner = Rc::clone(&inner);
     let disabled_inner = Rc::clone(&inner);
     let icon_inner = Rc::clone(&inner);
-    let glass = theme::glass_available();
     let feedback = motion();
     let feedback_inner = Rc::clone(&inner);
     let feedback_active = Rc::new(Cell::new(false));
@@ -2187,33 +2208,15 @@ pub(crate) fn history_view(lang: Signal<Language>, popup_width: f32) -> impl Int
                 .items_center()
                 .justify_center()
                 .rounded(px(CONTROL_RADIUS))
-                .bg(if glass {
-                    theme::glass_button_bg()
-                } else {
-                    theme::control_fill_default()
-                })
-                .border_1()
+                .when(theme::IS_MACOS, |v| v.border_curve(BorderCurve::Continuous))
+                .bg(theme::control_fill_default())
+                .border(px(theme::hairline()))
                 .border_color(theme::control_stroke_default())
                 .transition_colors()
                 .duration(150.0)
                 .ease_out()
-                .hover(move |s| {
-                    s.bg(if glass {
-                        theme::glass_button_hover()
-                    } else {
-                        theme::control_fill_secondary()
-                    })
-                })
-                .active(move |s| {
-                    s.bg(if glass {
-                        theme::glass_button_active()
-                    } else {
-                        theme::control_fill_tertiary()
-                    })
-                })
-                .when(glass, |v| {
-                    v.glass_effect(GlassEffect::Regular.interactive())
-                }),
+                .hover(move |s| s.bg(theme::control_fill_secondary()))
+                .active(move |s| s.bg(theme::control_fill_tertiary())),
         )
         .child(view().bind_motion(&feedback).child(dynamic({
             move || -> AnyElement {
@@ -2265,6 +2268,7 @@ pub(crate) fn history_view(lang: Signal<Language>, popup_width: f32) -> impl Int
     let mut popup_backdrop = MacOsBackdrop::default();
     popup_backdrop.blending = MacOsBackdropBlending::BehindWindow;
     popup_backdrop.state = MacOsBackdropState::Active;
+    let glass_popup = theme::glass_available();
 
     view()
         .size_full()
@@ -2273,12 +2277,20 @@ pub(crate) fn history_view(lang: Signal<Language>, popup_width: f32) -> impl Int
         .p(px(POPUP_PADDING))
         .gap(px(8.0))
         .when(theme::IS_MACOS, |v| {
-            v.rounded(px(POPUP_RADIUS))
+            let v = v
+                .rounded(px(POPUP_RADIUS))
                 .overflow_hidden()
-                .macos_backdrop(Some(popup_backdrop))
+                .border_curve(BorderCurve::Continuous);
+            if glass_popup {
+                v.glass_effect(GlassEffect::Regular)
+            } else {
+                v.macos_backdrop(Some(popup_backdrop))
+            }
         })
         .bg(move || {
-            if theme::material_available() {
+            if theme::IS_MACOS && glass_popup {
+                theme::glass_popover_wash()
+            } else if theme::material_available() {
                 AdaptiveColor::TRANSPARENT
             } else {
                 nsh_base::theme().background

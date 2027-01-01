@@ -71,6 +71,7 @@ fn static_card() -> View {
         view()
             .w_full()
             .rounded(px(theme::CARD_RADIUS))
+            .border_curve(BorderCurve::Continuous)
             .bg(theme::card_bg())
     } else {
         let mut card = view()
@@ -101,7 +102,7 @@ pub(crate) fn card() -> View {
 
 pub(crate) fn tooltip_card_class() -> &'static str {
     if theme::IS_MACOS {
-        "rounded-[6px] border border-border bg-popover px-2 py-1 shadow-lg"
+        "rounded-[6px] border-[0.5px] border-border bg-popover px-2 py-1 shadow-lg corner-squircle"
     } else {
         "rounded-[4px] border border-border bg-popover px-2 py-1 shadow-lg"
     }
@@ -130,14 +131,19 @@ pub(crate) fn layout_direction(lang: Language) -> LayoutDirection {
 }
 
 pub(crate) fn divider() -> View {
-    view().h(px(1.0)).w_full().bg(theme::divider_color())
+    view()
+        .h(px(theme::hairline()))
+        .w_full()
+        .bg(theme::divider_color())
 }
 
 pub(crate) fn inset_divider() -> impl IntoElement {
-    view()
-        .w_full()
-        .px(px(theme::ROW_PADDING_X))
-        .child(view().h(px(1.0)).w_full().bg(theme::divider_color()))
+    view().w_full().px(px(theme::ROW_PADDING_X)).child(
+        view()
+            .h(px(theme::hairline()))
+            .w_full()
+            .bg(theme::divider_color()),
+    )
 }
 
 pub(crate) fn row_frame() -> View {
@@ -180,6 +186,7 @@ pub(crate) fn segmented_track() -> View {
             .gap(px(2.0))
             .p(px(2.0))
             .rounded(px(CONTROL_RADIUS + 2.0))
+            .border_curve(BorderCurve::Continuous)
             .bg(theme::segment_track())
     } else {
         view().flex_row().items_center().gap(px(4.0))
@@ -198,7 +205,11 @@ fn card_head(icon: Svg, label: impl IntoReactive<SharedString>) -> impl IntoElem
             icon.w(px(icon_size))
                 .h(px(icon_size))
                 .flex_shrink_0()
-                .text_color(theme::fg()),
+                .text_color(if theme::IS_MACOS {
+                    theme::text_secondary()
+                } else {
+                    theme::fg()
+                }),
         )
         .child(
             text(label)
@@ -412,6 +423,8 @@ where
                         .text_color(move || {
                             if icon_color() {
                                 theme::text_disabled()
+                            } else if theme::IS_MACOS {
+                                theme::text_secondary()
                             } else {
                                 nsh_base::theme().foreground
                             }
@@ -447,7 +460,7 @@ where
     L: Fn() -> String + Clone + 'static,
     F: Fn() + 'static,
 {
-    choice_inner(selected, label, on_press, None::<fn() -> Length>)
+    choice_inner(selected, label, on_press, None::<fn() -> Length>, true)
 }
 
 pub(crate) fn choice_sized<S, L, W, F>(
@@ -467,6 +480,7 @@ where
         label,
         on_press,
         Some(move || Length::from(px(width()))),
+        false,
     )
 }
 
@@ -475,6 +489,7 @@ fn choice_inner<S, L, F, W>(
     label: L,
     on_press: F,
     width: Option<W>,
+    glass: bool,
 ) -> impl IntoElement
 where
     S: Fn() -> bool + Clone + 'static,
@@ -483,15 +498,21 @@ where
     W: Fn() -> Length + 'static,
 {
     let mac = theme::IS_MACOS;
+    let use_glass = mac && glass && theme::glass_available();
     let sel_bg = selected.clone();
     let sel_border = selected.clone();
     let sel_text = selected.clone();
+    let sel_glass = selected.clone();
     let hover_bg = {
         let sel = selected.clone();
         move || {
             if mac {
                 if sel() {
-                    theme::segment_selected()
+                    if use_glass {
+                        AdaptiveColor::TRANSPARENT
+                    } else {
+                        theme::segment_selected()
+                    }
                 } else {
                     theme::subtle_fill_secondary()
                 }
@@ -506,7 +527,9 @@ where
         let sel = selected.clone();
         move || {
             if mac {
-                if sel() {
+                if use_glass {
+                    AdaptiveColor::TRANSPARENT
+                } else if sel() {
                     theme::segment_selected_stroke()
                 } else {
                     AdaptiveColor::TRANSPARENT
@@ -523,7 +546,11 @@ where
         move || {
             if mac {
                 if sel() {
-                    theme::segment_selected()
+                    if use_glass {
+                        AdaptiveColor::TRANSPARENT
+                    } else {
+                        theme::segment_selected()
+                    }
                 } else {
                     theme::subtle_fill_tertiary()
                 }
@@ -538,7 +565,9 @@ where
         let sel = selected.clone();
         move || {
             if mac {
-                if sel() {
+                if use_glass {
+                    AdaptiveColor::TRANSPARENT
+                } else if sel() {
                     theme::segment_selected_stroke()
                 } else {
                     AdaptiveColor::TRANSPARENT
@@ -554,6 +583,7 @@ where
         button()
             .selected(selected)
             .on_press(on_press)
+            .relative()
             .h(px(if mac {
                 theme::CONTROL_HEIGHT - 4.0
             } else {
@@ -565,10 +595,13 @@ where
             .justify_center()
             .gap(px(4.0))
             .rounded(px(CONTROL_RADIUS))
-            .border_1()
+            .when(mac, |v| v.border_curve(BorderCurve::Continuous))
+            .border(px(theme::hairline()))
             .bg(move || {
                 if mac {
-                    if sel_bg() {
+                    if use_glass {
+                        AdaptiveColor::TRANSPARENT
+                    } else if sel_bg() {
                         theme::segment_selected()
                     } else {
                         AdaptiveColor::TRANSPARENT
@@ -581,7 +614,9 @@ where
             })
             .border_color(move || {
                 if mac {
-                    if sel_border() {
+                    if use_glass {
+                        AdaptiveColor::TRANSPARENT
+                    } else if sel_border() {
                         theme::segment_selected_stroke()
                     } else {
                         AdaptiveColor::TRANSPARENT
@@ -597,8 +632,20 @@ where
             .ease_out()
             .hover(move |s| s.bg(hover_bg).border_color(hover_border))
             .active(move |s| s.bg(active_bg).border_color(active_border))
-            .when(mac, |v| v.app_class("selected:shadow-sm")),
+            .when(mac && !use_glass, |v| v.app_class("selected:shadow-sm")),
     );
+    if use_glass {
+        button = button.child(when(sel_glass, move || {
+            view()
+                .absolute()
+                .inset_0()
+                .rounded(px(CONTROL_RADIUS))
+                .border_curve(BorderCurve::Continuous)
+                .glass_effect(GlassEffect::Regular.interactive())
+                .glass_tint_color(theme::glass_tint())
+                .pointer_events(PointerEvents::None)
+        }));
+    }
     if let Some(width) = width {
         button = button.w(width);
     }
@@ -802,7 +849,6 @@ where
     D: Fn() -> bool + Clone + 'static,
 {
     let mac = theme::IS_MACOS;
-    let glass = mac && theme::glass_available();
     let track_w = if mac { 38.0 } else { 40.0 };
     let track_h = if mac { 22.0 } else { 20.0 };
     let base_bg = {
@@ -981,7 +1027,7 @@ where
         .direction(LayoutDirection::Ltr)
         .items_center()
         .rounded(px(track_h / 2.0))
-        .border_1()
+        .border(px(theme::hairline()))
         .bg(base_bg)
         .border_color(base_border)
         .transition_colors()
@@ -989,7 +1035,6 @@ where
         .ease_out()
         .hover(move |s| s.bg(hover_bg))
         .active(move |s| s.bg(active_bg))
-        .when(glass, |v| v.glass_effect(GlassEffect::Regular))
         .child(
             view()
                 .w(px(base_w))

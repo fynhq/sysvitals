@@ -19,12 +19,12 @@ pub const IS_MACOS: bool = cfg!(target_os = "macos");
 #[cfg(windows)]
 pub const CONTROL_RADIUS: f32 = 4.0;
 #[cfg(not(windows))]
-pub const CONTROL_RADIUS: f32 = 6.0;
+pub const CONTROL_RADIUS: f32 = 8.0;
 
 #[cfg(windows)]
 pub const CARD_RADIUS: f32 = 4.0;
 #[cfg(not(windows))]
-pub const CARD_RADIUS: f32 = 10.0;
+pub const CARD_RADIUS: f32 = 12.0;
 
 pub const BODY_SIZE: f32 = if IS_MACOS { 13.0 } else { 14.0 };
 pub const CAPTION_SIZE: f32 = if IS_MACOS { 11.0 } else { 12.0 };
@@ -32,12 +32,20 @@ pub const CONTROL_HEIGHT: f32 = if IS_MACOS { 28.0 } else { 32.0 };
 pub const CONTROL_WIDTH: f32 = 160.0;
 pub const CARD_MIN_HEIGHT: f32 = 68.0;
 pub const CARD_PADDING: f32 = 16.0;
-pub const ROW_MIN_HEIGHT: f32 = if IS_MACOS { 40.0 } else { 68.0 };
+pub const ROW_MIN_HEIGHT: f32 = if IS_MACOS { 44.0 } else { 68.0 };
 pub const ROW_PADDING_X: f32 = if IS_MACOS { 12.0 } else { 16.0 };
 pub const ROW_PADDING_Y: f32 = if IS_MACOS { 8.0 } else { 16.0 };
 pub const ROW_GAP: f32 = if IS_MACOS { 12.0 } else { 16.0 };
 pub const PAGE_PADDING: f32 = if IS_MACOS { 20.0 } else { 16.0 };
-pub const SECTION_GAP: f32 = if IS_MACOS { 12.0 } else { 16.0 };
+pub const SECTION_GAP: f32 = 16.0;
+
+pub fn hairline() -> f32 {
+    if IS_MACOS {
+        1.0 / pixel_ratio().max(1.0)
+    } else {
+        1.0
+    }
+}
 
 pub fn material_available() -> bool {
     static AVAILABLE: OnceLock<bool> = OnceLock::new();
@@ -251,16 +259,23 @@ pub fn subtle_fill_tertiary() -> AdaptiveColor {
     }
 }
 
-pub fn glass_button_bg() -> AdaptiveColor {
-    AdaptiveColor::new(hsla(0.0, 0.0, 1.0, 0.35), hsla(0.0, 0.0, 1.0, 0.08))
+pub fn glass_tint() -> Option<AdaptiveColor> {
+    Some(AdaptiveColor::new(
+        hsla(0.0, 0.0, 1.0, 0.22),
+        hsla(0.0, 0.0, 1.0, 0.06),
+    ))
 }
 
-pub fn glass_button_hover() -> AdaptiveColor {
-    AdaptiveColor::new(hsla(0.0, 0.0, 1.0, 0.48), hsla(0.0, 0.0, 1.0, 0.14))
+pub fn glass_popover_wash() -> AdaptiveColor {
+    AdaptiveColor::new(hsla(0.0, 0.0, 1.0, 0.55), hsla(0.0, 0.0, 0.16, 0.55))
 }
 
-pub fn glass_button_active() -> AdaptiveColor {
-    AdaptiveColor::new(hsla(0.0, 0.0, 1.0, 0.25), hsla(0.0, 0.0, 1.0, 0.04))
+pub fn glass_hover_wash() -> AdaptiveColor {
+    AdaptiveColor::new(hsla(0.0, 0.0, 0.0, 0.05), hsla(0.0, 0.0, 1.0, 0.08))
+}
+
+pub fn glass_pressed_wash() -> AdaptiveColor {
+    AdaptiveColor::new(hsla(0.0, 0.0, 0.0, 0.09), hsla(0.0, 0.0, 1.0, 0.12))
 }
 
 pub fn segment_track() -> AdaptiveColor {
