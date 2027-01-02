@@ -16,14 +16,38 @@ pub fn embed_resources(icon: &str) {
     }
 }
 
-pub fn version_macros() -> [String; 4] {
+pub fn version_macros() -> [String; 5] {
     let var = |name: &str| std::env::var(name).unwrap_or_else(|_| "0".into());
     [
         format!("APP_MAJOR={}", var("CARGO_PKG_VERSION_MAJOR")),
         format!("APP_MINOR={}", var("CARGO_PKG_VERSION_MINOR")),
         format!("APP_PATCH={}", var("CARGO_PKG_VERSION_PATCH")),
         format!("APP_VERSION=\"{}\"", var("CARGO_PKG_VERSION")),
+        format!(
+            "APP_COPYRIGHT=\"Copyright (c) {} SysVitals\"",
+            current_year()
+        ),
     ]
+}
+
+fn current_year() -> i64 {
+    let secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs() as i64);
+    year_from_unix_secs(secs)
+}
+
+// Civil year from Unix seconds via Howard Hinnant's civil_from_days (UTC).
+fn year_from_unix_secs(secs: i64) -> i64 {
+    let days = secs.div_euclid(86_400);
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097);
+    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    yoe + era * 400 + i64::from(month <= 2)
 }
 
 // Build stamp: v{semver} on a v* tag, otherwise v{semver}_{short-hash} (dev); SV_BUILD_ID_OVERRIDE wins.
@@ -81,5 +105,22 @@ fn git(repo: &Path, args: &[&str]) -> Option<String> {
         None
     } else {
         Some(trimmed.to_string())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn year_from_unix_secs_handles_year_boundaries() {
+        assert_eq!(year_from_unix_secs(0), 1970);
+        assert_eq!(year_from_unix_secs(951_825_600), 2000);
+        assert_eq!(year_from_unix_secs(1_767_225_599), 2025);
+        assert_eq!(year_from_unix_secs(1_767_225_600), 2026);
+        assert_eq!(year_from_unix_secs(1_798_761_599), 2026);
+        assert_eq!(year_from_unix_secs(1_798_761_600), 2027);
+        assert_eq!(year_from_unix_secs(4_102_444_799), 2099);
+        assert_eq!(year_from_unix_secs(4_102_444_800), 2100);
     }
 }

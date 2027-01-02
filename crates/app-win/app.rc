@@ -20,7 +20,7 @@ BEGIN
             VALUE "CompanyName", "SysVitals"
             VALUE "FileDescription", "SysVitals"
             VALUE "FileVersion", APP_VERSION
-            VALUE "LegalCopyright", "MIT License"
+            VALUE "LegalCopyright", APP_COPYRIGHT
             VALUE "ProductName", "SysVitals"
             VALUE "ProductVersion", APP_VERSION
         END
